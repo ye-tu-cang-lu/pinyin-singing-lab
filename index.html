@@ -2395,6 +2395,7 @@
         stopPlayback();
         const ctx = ensureAudioContext();
         if (!ctx) return;
+        if (ctx.state === 'suspended') ctx.resume();
 
         if (state.engine === 'sample' && !state.baseSampleBuffer && state.customSamples.size === 0) {
           showToast('请先录制基准元音或上传拼音音频，或切换回共振峰电子歌声');
@@ -2839,6 +2840,7 @@
         if (!files || !files.length) return;
         const ctx = ensureAudioContext();
         if (!ctx) return;
+        if (ctx.state === 'suspended') ctx.resume();
 
         let loaded = 0;
         for (const file of files) {
@@ -2865,6 +2867,7 @@
         stopPlayback();
         const ctx = ensureAudioContext();
         if (!ctx) return;
+        if (ctx.state === 'suspended') ctx.resume();
         const src = trackNode(ctx.createBufferSource());
         src.buffer = state.baseSampleBuffer;
         routeToMaster(src);
