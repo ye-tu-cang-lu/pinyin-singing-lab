@@ -3435,5 +3435,16 @@
       drawVisualizer();
     })();
   </script>
-</body>
+<script id="url-params">(function(){
+var q=new URLSearchParams(location.search),score=q.get("score"),lyrics=q.get("lyrics");
+if(!score&&!lyrics)return;
+setTimeout(function(){
+  var m=document.getElementById("melodyInput"),l=document.getElementById("lyricsInput");
+  if(score&&m){m.value=score;m.dispatchEvent(new Event("input",{bubbles:true}));m.dispatchEvent(new Event("change",{bubbles:true}));}
+  if(lyrics&&l){l.value=lyrics;l.dispatchEvent(new Event("input",{bubbles:true}));l.dispatchEvent(new Event("change",{bubbles:true}));}
+  var n=document.getElementById("parserNotice");
+  if(n)n.textContent="已从编译器带入乐谱/歌词，正在尝试自动播放；若没声音，点「播放唱词」。";
+  setTimeout(function(){var b=document.getElementById("playStopBtn");if(b)b.click();},700);
+},400);
+})();</script></body>
 </html>
