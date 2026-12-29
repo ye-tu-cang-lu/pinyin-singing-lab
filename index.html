@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>拼音唱词实验室 v5 · 离线 WAV 导出</title>
+  <title>拼音唱词实验室 v6 · 离线 WAV 导出</title>
   <style>
     :root {
       --bg: #f4f7fc;
@@ -780,7 +780,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v5</span></h1>
+          <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v6</span></h1>
           <p class="brand-subtitle">离线 Web Audio 共振峰歌声合成 · 中文拼音 / English ARPAbet 双语 · 自录人声变调嵌入</p>
         </div>
       </div>
@@ -1895,38 +1895,75 @@
       let renderBusOverride = null; // used synchronously during OfflineAudioContext scheduling
 
       function ensureAudioContext() {
-        if (!audioCtx) {
-          const AC = window.AudioContext || window.webkitAudioContext;
-          if (!AC) {
-            showToast('当前浏览器不支持 Web Audio API');
-            return null;
+        try {
+          if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) {
+              const msg = '当前浏览器不支持 Web Audio API';
+              showToast(msg);
+              document.getElementById('vizMeta').textContent = msg;
+              return null;
+            }
+            const ctx = new AC();
+            const mGain = ctx.createGain();
+            mGain.gain.value = 0.85;
+
+            const dGain = ctx.createGain();
+            dGain.connect(mGain);
+
+            // Optional reverb convolver (gracefully degraded if WebView blocks it)
+            let wGain = null;
+            let conv = null;
+            try {
+              wGain = ctx.createGain();
+              conv = ctx.createConvolver();
+              conv.buffer = buildImpulseResponse(ctx, 1.8, 2.6);
+              conv.connect(wGain);
+              wGain.connect(mGain);
+            } catch (_) {
+              wGain = null;
+              conv = null;
+            }
+
+            // Optional analyser (gracefully degraded if unavailable)
+            let an = null;
+            try {
+              an = ctx.createAnalyser();
+              an.fftSize = 1024;
+              an.smoothingTimeConstant = 0.82;
+              mGain.connect(an);
+              an.connect(ctx.destination);
+            } catch (_) {
+              an = null;
+              mGain.connect(ctx.destination);
+            }
+
+            const nBuf = buildNoiseBuffer(ctx, 1.0);
+
+            // Commit references atomically only after graph succeeds
+            audioCtx = ctx;
+            masterGain = mGain;
+            dryGain = dGain;
+            wetGain = wGain;
+            convolver = conv;
+            analyser = an;
+            noiseBuffer = nBuf;
+            updateReverbMix();
           }
-          audioCtx = new AC();
-          masterGain = audioCtx.createGain();
-          masterGain.gain.value = 0.85;
-
-          dryGain = audioCtx.createGain();
-          wetGain = audioCtx.createGain();
-          convolver = audioCtx.createConvolver();
-          convolver.buffer = buildImpulseResponse(audioCtx, 1.8, 2.6);
-
-          analyser = audioCtx.createAnalyser();
-          analyser.fftSize = 1024;
-          analyser.smoothingTimeConstant = 0.82;
-
-          dryGain.connect(masterGain);
-          convolver.connect(wetGain);
-          wetGain.connect(masterGain);
-          masterGain.connect(analyser);
-          analyser.connect(audioCtx.destination);
-
-          noiseBuffer = buildNoiseBuffer(audioCtx, 1.0);
-          updateReverbMix();
+          // Always trigger resume() synchronously inside the user gesture on mobile browsers
+          if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+            audioCtx.resume().catch((err) => {
+              showToast('音频上下文等待解锁: ' + (err && err.message ? err.message : '请再点一次播放'));
+            });
+          }
+          return audioCtx;
+        } catch (err) {
+          audioCtx = null;
+          const msg = '音频初始化失败: ' + (err && err.message ? err.message : String(err));
+          showToast(msg);
+          document.getElementById('vizMeta').textContent = msg;
+          return null;
         }
-        if (audioCtx.state === 'suspended') {
-          audioCtx.resume().catch(() => {});
-        }
-        return audioCtx;
       }
 
       function buildImpulseResponse(ctx, seconds, decay) {
@@ -1951,10 +1988,10 @@
       }
 
       function updateReverbMix() {
-        if (!dryGain || !wetGain || !audioCtx) return;
+        if (!dryGain || !audioCtx) return;
         const r = state.reverb;
         dryGain.gain.setTargetAtTime(1 - r * 0.25, audioCtx.currentTime, 0.03);
-        wetGain.gain.setTargetAtTime(r * 0.65, audioCtx.currentTime, 0.03);
+        if (wetGain) wetGain.gain.setTargetAtTime(r * 0.65, audioCtx.currentTime, 0.03);
       }
 
       function getActiveNoise() {
@@ -1964,11 +2001,11 @@
       function routeToMaster(node) {
         if (renderBusOverride) {
           node.connect(renderBusOverride.dry);
-          node.connect(renderBusOverride.wet);
+          if (renderBusOverride.wet) node.connect(renderBusOverride.wet);
           return;
         }
-        node.connect(dryGain);
-        node.connect(convolver);
+        if (dryGain) node.connect(dryGain);
+        if (convolver) node.connect(convolver);
       }
 
       function trackNode(node) {
@@ -2395,7 +2432,6 @@
         stopPlayback();
         const ctx = ensureAudioContext();
         if (!ctx) return;
-        if (ctx.state === 'suspended') ctx.resume();
 
         if (state.engine === 'sample' && !state.baseSampleBuffer && state.customSamples.size === 0) {
           showToast('请先录制基准元音或上传拼音音频，或切换回共振峰电子歌声');
@@ -2411,12 +2447,14 @@
           return;
         }
 
+        if (!ctx) return;
         const myRunId = state.runId;
         state.status = 'playing';
         updatePlayButtonUI();
+        document.getElementById('vizMeta').textContent = '播放中…';
 
         const beatSec = 60 / state.bpm;
-        const startTime = ctx.currentTime + 0.08;
+        const startTime = ctx.currentTime + 0.06;
         const schedule = [];
         let prevFreq = null;
 
@@ -2478,7 +2516,13 @@
 
         const totalSec = cursorBeats * beatSec;
 
-        // Strictly locked visual highlight loop
+        // Highlight first playable note right away so mobile tap gives instant feedback
+        if (schedule.length > 0) {
+          setActiveChip(schedule[0].chipIndex);
+          document.getElementById('vizMeta').textContent = `${schedule[0].label} · 简谱 ${schedule[0].jianpu}`;
+        }
+
+        // Strictly locked visual highlight loop using AudioContext.currentTime
         function tick() {
           if (state.runId !== myRunId) return;
           const elapsed = ctx.currentTime - startTime;
@@ -2496,7 +2540,7 @@
               break;
             }
           }
-          if (found !== state.activeIndex) {
+          if (found >= 0 && found !== state.activeIndex) {
             setActiveChip(found);
           }
           state.rafId = requestAnimationFrame(tick);
@@ -2627,16 +2671,21 @@
           const offMaster = offCtx.createGain();
           offMaster.gain.value = 0.85;
           const offDry = offCtx.createGain();
-          const offWet = offCtx.createGain();
-          const offConv = offCtx.createConvolver();
-          offConv.buffer = buildImpulseResponse(offCtx, 1.8, 2.6);
-
           offDry.gain.value = 1 - state.reverb * 0.25;
-          offWet.gain.value = state.reverb * 0.65;
-
           offDry.connect(offMaster);
-          offConv.connect(offWet);
-          offWet.connect(offMaster);
+
+          let offConv = null;
+          try {
+            const offWet = offCtx.createGain();
+            offConv = offCtx.createConvolver();
+            offConv.buffer = buildImpulseResponse(offCtx, 1.8, 2.6);
+            offWet.gain.value = state.reverb * 0.65;
+            offConv.connect(offWet);
+            offWet.connect(offMaster);
+          } catch (_) {
+            offConv = null;
+          }
+
           offMaster.connect(offCtx.destination);
 
           const offNoise = buildNoiseBuffer(offCtx, 1.0);
@@ -2710,7 +2759,7 @@
         const base = getExportBaseName();
         const modeLabel = state.lang === 'en' ? 'English ARPAbet' : '中文拼音';
         const lines = [
-          `拼音唱词实验室 v5 导出词谱`,
+          `拼音唱词实验室 v6 导出词谱`,
           `曲名: ${base}`,
           `模式: ${modeLabel} | BPM: ${state.bpm} | 变调: ${state.transpose >= 0 ? '+' + state.transpose : state.transpose}`,
           '',
@@ -2840,7 +2889,6 @@
         if (!files || !files.length) return;
         const ctx = ensureAudioContext();
         if (!ctx) return;
-        if (ctx.state === 'suspended') ctx.resume();
 
         let loaded = 0;
         for (const file of files) {
@@ -2867,7 +2915,6 @@
         stopPlayback();
         const ctx = ensureAudioContext();
         if (!ctx) return;
-        if (ctx.state === 'suspended') ctx.resume();
         const src = trackNode(ctx.createBufferSource());
         src.buffer = state.baseSampleBuffer;
         routeToMaster(src);
@@ -3221,7 +3268,15 @@
           `;
 
           if (u.type === 'note') {
-            el.addEventListener('click', () => startPlayback(u.chipIndex));
+            el.addEventListener('click', () => {
+              try {
+                ensureAudioContext();
+                startPlayback(u.chipIndex);
+              } catch (err) {
+                stopPlayback();
+                showToast('试唱出错: ' + (err && err.message ? err.message : String(err)));
+              }
+            });
           } else {
             el.disabled = true;
           }
@@ -3380,8 +3435,21 @@
       });
 
       document.getElementById('playStopBtn').addEventListener('click', () => {
-        if (state.status === 'playing') stopPlayback();
-        else { rebuildAlignment(); startPlayback(-1); }
+        try {
+          if (state.status === 'playing') {
+            stopPlayback();
+          } else {
+            // Unlock Web Audio synchronously inside click gesture on mobile Safari/Chrome/WebView
+            ensureAudioContext();
+            rebuildAlignment();
+            startPlayback(-1);
+          }
+        } catch (err) {
+          stopPlayback();
+          const msg = '播放出错: ' + (err && err.message ? err.message : String(err));
+          showToast(msg);
+          document.getElementById('vizMeta').textContent = msg;
+        }
       });
 
       document.getElementById('exportWavBtn').addEventListener('click', exportWav);
@@ -3443,8 +3511,8 @@ var q=new URLSearchParams(location.search),score=q.get("score"),lyrics=q.get("ly
 if(!score&&!lyrics)return;
 setTimeout(function(){
   var m=document.getElementById("melodyInput"),l=document.getElementById("lyricsInput");
-  if(score&&m){m.value=score;m.dispatchEvent(new Event("input",{bubbles:true}));m.dispatchEvent(new Event("change",{bubbles:true}));}
-  if(lyrics&&l){l.value=lyrics;l.dispatchEvent(new Event("input",{bubbles:true}));l.dispatchEvent(new Event("change",{bubbles:true}));}
+  if(score&&m){m.value=score;m.dispatchEvent(new Event("input",{bubbles:true}));}
+  if(lyrics&&l){l.value=lyrics;l.dispatchEvent(new Event("input",{bubbles:true}));}
   var n=document.getElementById("parserNotice");
   if(n)n.textContent="已从编译器带入乐谱/歌词，点「播放唱词」开始唱。";
 },400);
