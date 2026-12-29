@@ -3218,19 +3218,19 @@
         const notice = document.getElementById('parserNotice');
         if (!isEn && unmapped.length > 0) {
           notice.className = 'parser-notice warn';
-          notice.lastElementChild.textContent = `未收录汉字「${unmapped.join(' ')}」暂以 "a" 代替；请直接用空格分隔拼音输入即可精准唱出。`;
+          (notice.lastElementChild||notice).textContent = `未收录汉字「${unmapped.join(' ')}」暂以 "a" 代替；请直接用空格分隔拼音输入即可精准唱出。`;
         } else if (lyTokens.length !== jpTokens.length && jpTokens.length > 0) {
           notice.className = 'parser-notice warn';
-          notice.lastElementChild.textContent = `${isEn ? '音节数' : '词数'} (${lyTokens.length}) 与音符数 (${jpTokens.length}) 不一致，系统已按简谱长度对齐。`;
+          (notice.lastElementChild||notice).textContent = `${isEn ? '音节数' : '词数'} (${lyTokens.length}) 与音符数 (${jpTokens.length}) 不一致，系统已按简谱长度对齐。`;
         } else if (isEn) {
           notice.className = 'parser-notice';
-          notice.lastElementChild.innerHTML = '支持内置 200+ 常见歌词词典 + 规则式 G2P 兜底；多音节词可用连字符拆分（如 <code>twin-kle</code>），或直接输入 ARPAbet 音素（如 <code>HH/AE/P/IY</code> 或 <code>[HH AE]</code>）。';
+          (notice.lastElementChild||notice).innerHTML = '支持内置 200+ 常见歌词词典 + 规则式 G2P 兜底；多音节词可用连字符拆分（如 <code>twin-kle</code>），或直接输入 ARPAbet 音素（如 <code>HH/AE/P/IY</code> 或 <code>[HH AE]</code>）。';
         } else if (smartInfo) {
           notice.className = 'parser-notice';
-          notice.lastElementChild.textContent = `已自动识别简谱框中的 ${smartInfo.pairedLines} 组两行对照谱：${smartInfo.sungCount} 个唱音 / ${smartInfo.totalBeats} 拍，直接点击「播放唱词」即可开唱！`;
+          (notice.lastElementChild||notice).textContent = `已自动识别简谱框中的 ${smartInfo.pairedLines} 组两行对照谱：${smartInfo.sungCount} 个唱音 / ${smartInfo.totalBeats} 拍，直接点击「播放唱词」即可开唱！`;
         } else {
           notice.className = 'parser-notice';
-          notice.lastElementChild.innerHTML = '直接把两行对照谱（简谱行 + 歌词行，支持 <code>|</code> 与 <code>-</code>）粘进简谱框就能直接唱；未收录汉字请改用空格分隔拼音。';
+          (notice.lastElementChild||notice).innerHTML = '直接把两行对照谱（简谱行 + 歌词行，支持 <code>|</code> 与 <code>-</code>）粘进简谱框就能直接唱；未收录汉字请改用空格分隔拼音。';
         }
 
         const expWavBtn = document.getElementById('exportWavBtn');
@@ -3514,7 +3514,7 @@ setTimeout(function(){
   if(score&&m){m.value=score;m.dispatchEvent(new Event("input",{bubbles:true}));}
   if(lyrics&&l){l.value=lyrics;l.dispatchEvent(new Event("input",{bubbles:true}));}
   var n=document.getElementById("parserNotice");
-  if(n)n.textContent="已从编译器带入乐谱/歌词，点「播放唱词」开始唱。";
+  if(n&&n.lastElementChild)n.lastElementChild.textContent="已从编译器带入乐谱/歌词，点「播放唱词」开始唱。";
 },400);
 })();</script><div style="text-align:center;margin:16px 0;font-size:14px"><a href="https://ye-tu-cang-lu.github.io/shiguang/">🏠 拾光主页</a> · 作者 <a href="https://x.com/Nokia_users">@Nokia_users</a> · <a href="https://t.me/YeTuCangLuHub">Telegram 频道</a> · <a href="https://github.com/ye-tu-cang-lu/pinyin-singing-lab/issues">意见反馈</a> · <a href="https://ye-tu-cang-lu.github.io/music-box/">🎵 音乐盒</a> · <a href="https://ye-tu-cang-lu.github.io/python-compiler/">🐍 编译器</a></div></body>
 </html>
