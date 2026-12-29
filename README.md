@@ -11,3 +11,5 @@
 后续迭代：更自然的共振峰、更多示例曲、与音乐盒/编译器联动。
 
 MIT License
+
+v5：中英双语、主简谱框直贴两行对照谱自动解析、OfflineAudioContext 导出 44.1kHz WAV、导出词谱 TXT。本地离线 vendor/pinyin-pro.js（pinyin-pro 3.18.2，MIT），汉字转拼音优先 window.pinyinPro，内置映射降级回退。任意新中文歌词直贴即唱。

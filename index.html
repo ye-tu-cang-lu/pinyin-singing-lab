@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>拼音唱词实验室 · Pinyin Singing Lab</title>
+  <title>拼音唱词实验室 v5 · 离线 WAV 导出</title>
   <style>
     :root {
       --bg: #f4f7fc;
@@ -404,6 +404,52 @@
       color: var(--on-secondary-container);
     }
 
+        /* Language Mode Bar */
+    .lang-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--outline-subtle);
+    }
+    .lang-segmented {
+      display: inline-grid;
+      grid-template-columns: auto auto;
+      gap: 4px;
+      background: var(--surface-variant);
+      padding: 4px;
+      border-radius: var(--radius-pill);
+    }
+    .lang-segmented button {
+      height: 36px;
+      padding: 0 16px;
+      font-size: 0.84rem;
+      background: transparent;
+      color: var(--text-muted);
+      border: none;
+    }
+    .lang-segmented button[aria-selected="true"] {
+      background: var(--surface);
+      color: var(--primary);
+      box-shadow: var(--shadow-sm);
+    }
+    .chip-phoneme {
+      font-size: 0.65rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: var(--text-muted);
+      letter-spacing: -0.02em;
+      max-width: 96px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      line-height: 1.15;
+    }
+    .note-chip.is-active .chip-phoneme {
+      color: var(--on-primary);
+      opacity: 0.88;
+    }
     /* Demo Song Pills */
     .song-row {
       display: flex;
@@ -599,6 +645,20 @@
       position: relative;
     }
 
+        .btn-mini {
+      height: 26px;
+      padding: 0 10px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border-radius: var(--radius-pill);
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      border: none;
+      cursor: pointer;
+    }
+    .btn-mini:hover {
+      filter: brightness(0.95);
+    }
     /* Custom Editor */
     .editor-grid {
       display: grid;
@@ -707,7 +767,7 @@
       flex-shrink: 0;
     }
   </style>
-</head>
+<script src="vendor/pinyin-pro.js"></script></head>
 <body>
   <main class="app">
     <header class="topbar">
@@ -720,8 +780,8 @@
           </svg>
         </div>
         <div>
-          <h1 class="brand-title">拼音唱词实验室</h1>
-          <p class="brand-subtitle">离线 Web Audio 共振峰歌声合成 · 支持自录人声变调嵌入</p>
+          <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v5</span></h1>
+          <p class="brand-subtitle">离线 Web Audio 共振峰歌声合成 · 中文拼音 / English ARPAbet 双语 · 自录人声变调嵌入</p>
         </div>
       </div>
 
@@ -825,14 +885,23 @@
 
     <!-- Playback, Visualizer & Songs -->
     <section class="card" aria-label="播放控制与曲库">
+      <div class="lang-bar">
+        <div class="lang-segmented" role="tablist" aria-label="切换演唱语言">
+          <button id="langZhBtn" type="button" role="tab" aria-selected="true" data-lang="zh">中文拼音</button>
+          <button id="langEnBtn" type="button" role="tab" aria-selected="false" data-lang="en">English 音素</button>
+        </div>
+        <span class="section-hint" id="langModeHint">中文声母 + 三共振峰元音过渡</span>
+      </div>
+
       <div class="section-head">
-        <div class="song-row" role="group" aria-label="内置示范曲">
+        <div class="song-row" id="songRow" role="group" aria-label="内置示范曲">
           <span class="section-title" style="margin-right:4px">示范曲</span>
-          <button type="button" class="song-pill" data-song="molihua" aria-pressed="true">茉莉花</button>
+          <button type="button" class="song-pill" data-song="fengheyu" aria-pressed="true">走过了许多风和雨</button>
+          <button type="button" class="song-pill" data-song="molihua" aria-pressed="false">茉莉花</button>
           <button type="button" class="song-pill" data-song="xiaoxingxing" aria-pressed="false">小星星</button>
           <button type="button" class="song-pill" data-song="liangzhilaohu" aria-pressed="false">两只老虎</button>
         </div>
-        <span class="section-hint" id="songSummary">11 个音符 · 1=C</span>
+        <span class="section-hint" id="songSummary">30 个唱音 · 1=C</span>
       </div>
 
       <div class="viz-wrap">
@@ -859,6 +928,25 @@
               <circle cx="18" cy="16" r="3"></circle>
             </svg>
             启用伴奏
+          </button>
+
+          <button id="exportWavBtn" type="button" class="btn-tonal" title="使用 OfflineAudioContext 离线快速导出 44.1kHz 16-bit WAV 音频">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span id="exportWavLabel">导出 WAV</span>
+          </button>
+
+          <button id="exportTxtBtn" type="button" class="btn-outlined" title="导出对齐后的歌词、拼音与简谱文本">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="8" y1="13" x2="16" y2="13"></line>
+              <line x1="8" y1="17" x2="14" y2="17"></line>
+            </svg>
+            导出词谱 TXT
           </button>
         </div>
 
@@ -932,17 +1020,20 @@
       <div class="editor-grid">
         <div class="field">
           <label for="lyricsInput">
-            <span>唱词 (拼音 / 内置常用汉字)</span>
+            <span id="lyricsLabelText">唱词 (拼音 / 内置常用汉字)</span>
             <span id="lyricsCount">0</span>
           </label>
           <textarea id="lyricsInput" spellcheck="false" placeholder="例如: hao yi duo mei li de mo li hua -"></textarea>
         </div>
         <div class="field">
           <label for="melodyInput">
-            <span>简谱 (<code>1-7</code>, <code>'</code>高八度, <code>,</code>低八度, <code>0</code>休止, <code>-</code>延音)</span>
-            <span id="melodyCount">0</span>
+            <span>简谱 / 直贴两行对照谱 (<code>|</code>, <code>-</code>, <code>0</code>, <code>'</code>, <code>,</code>)</span>
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              <button id="fillPairChipBtn" type="button" class="btn-mini">填入两行对照示例</button>
+              <span id="melodyCount">0</span>
+            </span>
           </label>
-          <textarea id="melodyInput" spellcheck="false" placeholder="例如: 3 3 5 6 1' 1' 6 5 5 6 5 -"></textarea>
+          <textarea id="melodyInput" spellcheck="false" placeholder="可直接粘贴两行对照谱：&#10;1 2 3 5 | 5 3 2 -&#10;走 过 了 许 | 多 风 和 雨"></textarea>
         </div>
       </div>
 
@@ -967,9 +1058,18 @@
       // ============================================================
 
       const DEMO_SONGS = {
+        fengheyu: {
+          title: '走过了许多风和雨',
+          bpm: 84,
+          keyOffset: 0,
+          lyrics: 'zou guo le xu duo feng he yu cai zhi dao sheng huo bu rong yi you xie hua cang zai xin di - you xie meng hai mei fang qi -',
+          hanzi:  '走 过 了 许 多 风 和 雨 才 知 道 生 活 不 容 易 有 些 话 藏 在 心 底 - 有 些 梦 还 没 放 弃 -',
+          melody: '1 2 3 5 5 3 2 2 3 4 5 6 5 3 2 2 1 2 3 5 6 5 3 - 3 2 1 2 1 1 1 -',
+          chords: [0, 4, 3, 4, 0, 5, 3, 0]
+        },
         molihua: {
           title: '茉莉花',
-          bpm: 88,
+          bpm: 84,
           keyOffset: 0, // 1 = C4
           lyrics: 'hao yi duo mei li de mo li hua - - - 0 fen fang mei li man zhi ya - 0 you xiang you bai ren ren kua -',
           hanzi:  '好 一 朵 美 丽 的 茉 莉 花 - - - 0 芬 芳 美 丽 满 枝 桠 - 0 又 香 又 白 人 人 夸 -',
@@ -1014,8 +1114,503 @@
         '中': 'zhong', '国': 'guo', '欢': 'huan', '乐': 'le', '吧': 'ba', '嘛': 'ma',
         '开': 'kai', '会': 'hui', '看': 'kan', '听': 'ting', '想': 'xiang', '走': 'zou',
         '到': 'dao', '里': 'li', '面': 'mian', '上': 'shang', '下': 'xia', '大': 'da',
+        '过': 'guo', '了': 'le', '和': 'he', '才': 'cai', '知': 'zhi', '道': 'dao',
+        '生': 'sheng', '活': 'huo', '不': 'bu', '容': 'rong', '易': 'yi', '些': 'xie',
+        '话': 'hua', '藏': 'cang', '底': 'di', '还': 'hai', '弃': 'qi',
         '阳': 'yang', '云': 'yun', '鸟': 'niao', '飞': 'fei', '绿': 'lv', '女': 'nv'
       };
+
+            const EN_DEMO_SONGS = {
+        twinkle: {
+          title: 'Twinkle Star',
+          bpm: 108,
+          keyOffset: 0,
+          lyrics: 'twin-kle twin-kle lit-tle star - how I won-der what you are - up a-bove the world so high - like a dia-mond in the sky -',
+          melody: '1 1 5 5 6 6 5 - 4 4 3 3 2 2 1 - 5 5 4 4 3 3 2 - 5 5 4 4 3 3 2 -',
+          chords: [0, 4, 3, 0, 4, 3, 4, 0]
+        },
+        birthday: {
+          title: 'Happy Birthday',
+          bpm: 110,
+          keyOffset: 0,
+          lyrics: 'hap-py birth-day to you - hap-py birth-day to you - hap-py birth-day my dear friend 0 hap-py birth-day to you -',
+          melody: '5, 5, 6, 5, 1 7, - 5, 5, 6, 5, 2 1 - 5, 5, 5 3 1 7, 6, 0 4 4 3 1 2 1 -',
+          chords: [0, 4, 4, 0, 0, 3, 4, 0]
+        },
+        jingle: {
+          title: 'Jingle Bells',
+          bpm: 120,
+          keyOffset: 0,
+          lyrics: 'jin-gle bells - jin-gle bells - jin-gle all the way - oh what fun it is to ride in a one horse o-pen sleigh -',
+          melody: '3 3 3 - 3 3 3 - 3 5 1 2 3 - 4 4 4 4 4 3 3 3 3 2 2 3 2 5 -',
+          chords: [0, 0, 0, 0, 3, 0, 4, 0]
+        }
+      };
+
+      // Compact offline English G2P dictionary (~210 common lyric words -> syllable-split ARPAbet)
+      const EN_DICT = {
+        twinkle: ['T W IH NG', 'K AH L'],
+        little: ['L IH', 'T AH L'],
+        star: ['S T AA R'],
+        stars: ['S T AA R Z'],
+        how: ['HH AW'],
+        i: ['AY'],
+        wonder: ['W AH N', 'D ER'],
+        what: ['W AH T'],
+        you: ['Y UW'],
+        your: ['Y AO R'],
+        are: ['AA R'],
+        up: ['AH P'],
+        above: ['AH', 'B AH V'],
+        the: ['DH AH'],
+        world: ['W ER L D'],
+        so: ['S OW'],
+        high: ['HH AY'],
+        like: ['L AY K'],
+        a: ['AH'],
+        diamond: ['D AY', 'M AH N D'],
+        in: ['IH N'],
+        sky: ['S K AY'],
+        happy: ['HH AE', 'P IY'],
+        birthday: ['B ER TH', 'D EY'],
+        to: ['T UW'],
+        my: ['M AY'],
+        dear: ['D IH R'],
+        friend: ['F R EH N D'],
+        friends: ['F R EH N D Z'],
+        jingle: ['JH IH NG', 'G AH L'],
+        bells: ['B EH L Z'],
+        bell: ['B EH L'],
+        all: ['AO L'],
+        way: ['W EY'],
+        oh: ['OW'],
+        fun: ['F AH N'],
+        it: ['IH T'],
+        is: ['IH Z'],
+        ride: ['R AY D'],
+        one: ['W AH N'],
+        horse: ['HH AO R S'],
+        open: ['OW', 'P AH N'],
+        sleigh: ['S L EY'],
+        snow: ['S N OW'],
+        go: ['G OW'],
+        we: ['W IY'],
+        me: ['M IY'],
+        he: ['HH IY'],
+        she: ['SH IY'],
+        they: ['DH EY'],
+        them: ['DH EH M'],
+        this: ['DH IH S'],
+        that: ['DH AE T'],
+        here: ['HH IH R'],
+        there: ['DH EH R'],
+        where: ['W EH R'],
+        when: ['W EH N'],
+        who: ['HH UW'],
+        why: ['W AY'],
+        with: ['W IH DH'],
+        for: ['F AO R'],
+        from: ['F R AH M'],
+        on: ['AA N'],
+        of: ['AH V'],
+        at: ['AE T'],
+        by: ['B AY'],
+        and: ['AE N D'],
+        but: ['B AH T'],
+        or: ['AO R'],
+        no: ['N OW'],
+        not: ['N AA T'],
+        yes: ['Y EH S'],
+        now: ['N AW'],
+        then: ['DH EH N'],
+        down: ['D AW N'],
+        out: ['AW T'],
+        over: ['OW', 'V ER'],
+        under: ['AH N', 'D ER'],
+        day: ['D EY'],
+        days: ['D EY Z'],
+        night: ['N AY T'],
+        light: ['L AY T'],
+        bright: ['B R AY T'],
+        white: ['W AY T'],
+        blue: ['B L UW'],
+        red: ['R EH D'],
+        green: ['G R IY N'],
+        gold: ['G OW L D'],
+        sun: ['S AH N'],
+        moon: ['M UW N'],
+        rain: ['R EY N'],
+        wind: ['W IH N D'],
+        sea: ['S IY'],
+        home: ['HH OW M'],
+        time: ['T AY M'],
+        life: ['L AY F'],
+        love: ['L AH V'],
+        heart: ['HH AA R T'],
+        song: ['S AO NG'],
+        sing: ['S IH NG'],
+        singing: ['S IH NG', 'IH NG'],
+        dance: ['D AE N S'],
+        play: ['P L EY'],
+        stay: ['S T EY'],
+        away: ['AH', 'W EY'],
+        today: ['T AH', 'D EY'],
+        tonight: ['T AH', 'N AY T'],
+        hello: ['HH AH', 'L OW'],
+        good: ['G UH D'],
+        goodbye: ['G UH D', 'B AY'],
+        please: ['P L IY Z'],
+        thank: ['TH AE NG K'],
+        sweet: ['S W IY T'],
+        soft: ['S AO F T'],
+        warm: ['W AO R M'],
+        cold: ['K OW L D'],
+        old: ['OW L D'],
+        new: ['N UW'],
+        true: ['T R UW'],
+        free: ['F R IY'],
+        see: ['S IY'],
+        be: ['B IY'],
+        feel: ['F IY L'],
+        keep: ['K IY P'],
+        sleep: ['S L IY P'],
+        deep: ['D IY P'],
+        dream: ['D R IY M'],
+        dreams: ['D R IY M Z'],
+        come: ['K AH M'],
+        some: ['S AH M'],
+        make: ['M EY K'],
+        take: ['T EY K'],
+        give: ['G IH V'],
+        live: ['L IH V'],
+        know: ['N OW'],
+        show: ['SH OW'],
+        glow: ['G L OW'],
+        flow: ['F L OW'],
+        grow: ['G R OW'],
+        hold: ['HH OW L D'],
+        call: ['K AO L'],
+        fall: ['F AO L'],
+        tell: ['T EH L'],
+        well: ['W EH L'],
+        will: ['W IH L'],
+        still: ['S T IH L'],
+        hill: ['HH IH L'],
+        can: ['K AE N'],
+        do: ['D UW'],
+        say: ['S EY'],
+        may: ['M EY'],
+        pay: ['P EY'],
+        smile: ['S M AY L'],
+        laugh: ['L AE F'],
+        cry: ['K R AY'],
+        fly: ['F L AY'],
+        try: ['T R AY'],
+        eyes: ['AY Z'],
+        hand: ['HH AE N D'],
+        hands: ['HH AE N D Z'],
+        air: ['EH R'],
+        fire: ['F AY', 'ER'],
+        water: ['W AO', 'T ER'],
+        summer: ['S AH', 'M ER'],
+        winter: ['W IH N', 'T ER'],
+        spring: ['S P R IH NG'],
+        autumn: ['AO', 'T AH M'],
+        morning: ['M AO R', 'N IH NG'],
+        evening: ['IY V', 'N IH NG'],
+        flower: ['F L AW', 'ER'],
+        flowers: ['F L AW', 'ER Z'],
+        tree: ['T R IY'],
+        river: ['R IH', 'V ER'],
+        ocean: ['OW', 'SH AH N'],
+        cloud: ['K L AW D'],
+        clouds: ['K L AW D Z'],
+        angel: ['EY N', 'JH AH L'],
+        merry: ['M EH', 'R IY'],
+        christmas: ['K R IH S', 'M AH S'],
+        peace: ['P IY S'],
+        joy: ['JH OY'],
+        hope: ['HH OW P'],
+        wish: ['W IH SH'],
+        kiss: ['K IH S'],
+        miss: ['M IH S'],
+        long: ['L AO NG'],
+        strong: ['S T R AO NG'],
+        along: ['AH', 'L AO NG'],
+        alone: ['AH', 'L OW N'],
+        always: ['AO L', 'W EY Z'],
+        never: ['N EH', 'V ER'],
+        ever: ['EH', 'V ER'],
+        every: ['EH V', 'R IY'],
+        again: ['AH', 'G EH N'],
+        around: ['AH', 'R AW N D'],
+        sound: ['S AW N D'],
+        round: ['R AW N D'],
+        found: ['F AW N D'],
+        down: ['D AW N'],
+        town: ['T AW N'],
+        brown: ['B R AW N'],
+        crown: ['K R AW N'],
+        boy: ['B OY'],
+        girl: ['G ER L'],
+        baby: ['B EY', 'B IY'],
+        la: ['L AA'],
+        na: ['N AA'],
+        ah: ['AA'],
+        ooh: ['UW'],
+        yeah: ['Y AE'],
+        hey: ['HH EY'],
+        say: ['S EY'],
+        stay: ['S T EY'],
+        tonight: ['T AH', 'N AY T'],
+        silent: ['S AY', 'L AH N T'],
+        holy: ['HH OW', 'L IY'],
+        calm: ['K AA M'],
+        sleep: ['S L IY P'],
+        heavenly: ['HH EH', 'V AH N', 'L IY'],
+        gentle: ['JH EH N', 'T AH L'],
+        mild: ['M AY L D'],
+        child: ['CH AY L D'],
+        tender: ['T EH N', 'D ER'],
+        grace: ['G R EY S'],
+        faith: ['F EY TH'],
+        face: ['F EY S'],
+        place: ['P L EY S'],
+        space: ['S P EY S'],
+        voice: ['V OY S'],
+        choice: ['CH OY S'],
+        noise: ['N OY Z'],
+        magic: ['M AE', 'JH IH K'],
+        story: ['S T AO', 'R IY'],
+        memory: ['M EH', 'M ER', 'IY'],
+        melody: ['M EH', 'L AH', 'D IY'],
+        harmony: ['HH AA R', 'M AH', 'N IY'],
+        shadow: ['SH AE', 'D OW'],
+        window: ['W IH N', 'D OW'],
+        yellow: ['Y EH', 'L OW'],
+        silver: ['S IH L', 'V ER'],
+        golden: ['G OW L', 'D AH N']
+      };
+
+      // ARPAbet vowel/diphthong formant trajectories [F1, F2, F3]
+      const ARPA_VOWELS = {
+        AA: [[760, 1140, 2480]],
+        AE: [[700, 1740, 2480]],
+        AH: [[560, 1260, 2460]],
+        AO: [[540,  860, 2420]],
+        AW: [[720, 1200, 2500], [340,  780, 2320]],
+        AY: [[760, 1240, 2550], [310, 2240, 2980]],
+        EH: [[560, 1800, 2560]],
+        ER: [[480, 1340, 1680]],
+        EY: [[520, 1860, 2600], [310, 2280, 3000]],
+        IH: [[400, 1980, 2650]],
+        IY: [[290, 2320, 3080]],
+        OW: [[490,  880, 2420], [330,  760, 2300]],
+        OY: [[540,  880, 2440], [310, 2240, 2980]],
+        UH: [[420, 1020, 2320]],
+        UW: [[310,  740, 2280]]
+      };
+
+      // ARPAbet consonant synthesis cues
+      const ARPA_CONSONANTS = {
+        P:  { kind: 'plosive',  dur: 0.060, freq: 1100, q: 1.2, gain: 0.25 },
+        B:  { kind: 'plosive',  dur: 0.032, freq: 720,  q: 1.6, gain: 0.16 },
+        T:  { kind: 'plosive',  dur: 0.060, freq: 2900, q: 1.6, gain: 0.25 },
+        D:  { kind: 'plosive',  dur: 0.032, freq: 2100, q: 2.0, gain: 0.16 },
+        K:  { kind: 'plosive',  dur: 0.064, freq: 1850, q: 1.8, gain: 0.25 },
+        G:  { kind: 'plosive',  dur: 0.034, freq: 1450, q: 2.2, gain: 0.17 },
+        F:  { kind: 'fricative',dur: 0.072, freq: 3800, q: 1.8, gain: 0.19 },
+        V:  { kind: 'fricative',dur: 0.056, freq: 2400, q: 2.2, gain: 0.14 },
+        S:  { kind: 'sibilant', dur: 0.088, freq: 5800, q: 2.4, gain: 0.22 },
+        Z:  { kind: 'sibilant', dur: 0.068, freq: 4800, q: 2.6, gain: 0.16 },
+        SH: { kind: 'sibilant', dur: 0.090, freq: 3000, q: 2.0, gain: 0.23 },
+        ZH: { kind: 'sibilant', dur: 0.066, freq: 2600, q: 2.3, gain: 0.16 },
+        CH: { kind: 'sibilant', dur: 0.084, freq: 2900, q: 2.0, gain: 0.26 },
+        JH: { kind: 'sibilant', dur: 0.062, freq: 2500, q: 2.2, gain: 0.20 },
+        TH: { kind: 'fricative',dur: 0.074, freq: 4300, q: 1.9, gain: 0.17 },
+        DH: { kind: 'fricative',dur: 0.050, freq: 2800, q: 2.4, gain: 0.13 },
+        HH: { kind: 'fricative',dur: 0.068, freq: 1650, q: 1.4, gain: 0.18 },
+        M:  { kind: 'nasal',    dur: 0.055, freq: 320,  q: 3.0, gain: 0.20 },
+        N:  { kind: 'nasal',    dur: 0.052, freq: 430,  q: 3.0, gain: 0.18 },
+        NG: { kind: 'nasal',    dur: 0.056, freq: 380,  q: 3.2, gain: 0.18 },
+        L:  { kind: 'glide',    dur: 0.050, freq: 680,  q: 2.8, gain: 0.16 },
+        R:  { kind: 'glide',    dur: 0.052, freq: 1450, q: 3.2, gain: 0.15 },
+        W:  { kind: 'glide',    dur: 0.042, freq: 740,  q: 3.5, gain: 0.08 },
+        Y:  { kind: 'glide',    dur: 0.042, freq: 2250, q: 3.5, gain: 0.08 }
+      };
+
+      const ARPA_VOWEL_SET = new Set(Object.keys(ARPA_VOWELS));
+      const ARPA_VALID_SET = new Set([...Object.keys(ARPA_VOWELS), ...Object.keys(ARPA_CONSONANTS)]);
+
+      // Rule-based English G2P fallback (returns flat array of ARPAbet tokens)
+      function englishWordToArpabet(rawWord) {
+        let w = String(rawWord || '').toLowerCase().replace(/[^a-z]/g, '');
+        if (!w) return ['AH'];
+
+        // Check dictionary directly first (join syllables if multi-syllable)
+        if (EN_DICT[w]) {
+          return EN_DICT[w].join(' ').split(/\s+/).filter(Boolean);
+        }
+
+        // Handle silent trailing 'e' on longer words (e.g. shine, love, make)
+        let silentE = false;
+        if (w.length > 3 && w.endsWith('e') && !w.endsWith('ee') && !w.endsWith('ie') && !w.endsWith('oe') && !w.endsWith('ue') && !w.endsWith('le')) {
+          if (/[aeiouy][^aeiouy]e$/.test(w)) {
+            silentE = true;
+            w = w.slice(0, -1);
+          }
+        }
+
+        const out = [];
+        let i = 0;
+        while (i < w.length) {
+          const rest = w.slice(i);
+
+          // 4-char patterns
+          if (rest.startsWith('tion')) { out.push('SH', 'AH', 'N'); i += 4; continue; }
+          if (rest.startsWith('sion')) { out.push('ZH', 'AH', 'N'); i += 4; continue; }
+          if (rest.startsWith('eigh')) { out.push('EY'); i += 4; continue; }
+
+          // 3-char patterns
+          if (rest.startsWith('igh')) { out.push('AY'); i += 3; continue; }
+          if (rest.startsWith('ing') && i + 3 === w.length) { out.push('IH', 'NG'); i += 3; continue; }
+          if (rest.startsWith('tch')) { out.push('CH'); i += 3; continue; }
+          if (rest.startsWith('dge')) { out.push('JH'); i += 3; continue; }
+          if (rest.startsWith('ear') && i + 3 === w.length) { out.push('IH', 'R'); i += 3; continue; }
+
+          // 2-char digraphs & vowel teams
+          const d = rest.slice(0, 2);
+          if (d === 'sh') { out.push('SH'); i += 2; continue; }
+          if (d === 'ch') { out.push('CH'); i += 2; continue; }
+          if (d === 'th') { out.push(i === 0 ? 'DH' : 'TH'); i += 2; continue; }
+          if (d === 'ph') { out.push('F'); i += 2; continue; }
+          if (d === 'wh') { out.push('W'); i += 2; continue; }
+          if (d === 'ng') { out.push('NG'); i += 2; continue; }
+          if (d === 'qu') { out.push('K', 'W'); i += 2; continue; }
+          if (d === 'ck') { out.push('K'); i += 2; continue; }
+          if (d === 'ee' || d === 'ea') { out.push('IY'); i += 2; continue; }
+          if (d === 'oo') { out.push('UW'); i += 2; continue; }
+          if (d === 'ai' || d === 'ay') { out.push('EY'); i += 2; continue; }
+          if (d === 'oa' || d === 'oe') { out.push('OW'); i += 2; continue; }
+          if (d === 'ou' || d === 'ow') { out.push(i + 2 === w.length && d === 'ow' ? 'OW' : 'AW'); i += 2; continue; }
+          if (d === 'oi' || d === 'oy') { out.push('OY'); i += 2; continue; }
+          if (d === 'au' || d === 'aw') { out.push('AO'); i += 2; continue; }
+          if (d === 'ar') { out.push('AA', 'R'); i += 2; continue; }
+          if (d === 'er' || d === 'ir' || d === 'ur') { out.push('ER'); i += 2; continue; }
+          if (d === 'or') { out.push('AO', 'R'); i += 2; continue; }
+          if (d === 'll' || d === 'ss' || d === 'ff' || d === 'tt' || d === 'pp' || d === 'bb' || d === 'dd' || d === 'gg' || d === 'mm' || d === 'nn' || d === 'rr' || d === 'zz') {
+            out.push(d[0].toUpperCase()); i += 2; continue;
+          }
+
+          // Single char
+          const ch = w[i];
+          const isLastVowelPos = silentE && i === w.length - 2;
+          if (ch === 'a') out.push(isLastVowelPos ? 'EY' : 'AE');
+          else if (ch === 'e') out.push(isLastVowelPos ? 'IY' : (i + 1 === w.length ? 'IY' : 'EH'));
+          else if (ch === 'i') out.push(isLastVowelPos ? 'AY' : 'IH');
+          else if (ch === 'o') out.push(isLastVowelPos ? 'OW' : 'AA');
+          else if (ch === 'u') out.push(isLastVowelPos ? 'UW' : 'AH');
+          else if (ch === 'y') out.push(i === 0 ? 'Y' : (i + 1 === w.length ? 'IY' : 'AY'));
+          else if (ch === 'c') out.push(/[eiy]/.test(w[i + 1] || '') ? 'S' : 'K');
+          else if (ch === 'g') out.push(/[eiy]/.test(w[i + 1] || '') ? 'JH' : 'G');
+          else if (ch === 'h') out.push('HH');
+          else if (ch === 'j') out.push('JH');
+          else if (ch === 'q') out.push('K');
+          else if (ch === 'x') out.push('K', 'S');
+          else if (/[bdfklmnprstvwz]/.test(ch)) out.push(ch.toUpperCase());
+          i += 1;
+        }
+
+        // Ensure at least one vowel exists
+        if (!out.some((p) => ARPA_VOWEL_SET.has(p))) out.push('AH');
+        return out;
+      }
+
+      function parseEnglishPhonemes(rawTok) {
+        const raw = String(rawTok || '').trim();
+        if (!raw || raw === '-' || raw === '0') {
+          return { raw, normalized: '', phonemes: ['AH'], onset: [], nucleus: 'AH', coda: [], isNasal: false, trajectory: ARPA_VOWELS.AH };
+        }
+
+        // Support raw ARPAbet input wrapped in [...] or slash-separated e.g. HH/AE/P/IY
+        let phonemes = null;
+        if (raw.startsWith('[') && raw.endsWith(']')) {
+          phonemes = raw.slice(1, -1).split(/[\s,/]+/).map((p) => p.replace(/[0-2]/g, '').toUpperCase()).filter((p) => ARPA_VALID_SET.has(p));
+        } else if (raw.includes('/')) {
+          phonemes = raw.split('/').map((p) => p.replace(/[0-2]/g, '').toUpperCase()).filter((p) => ARPA_VALID_SET.has(p));
+        }
+
+        if (!phonemes || !phonemes.length) {
+          phonemes = englishWordToArpabet(raw);
+        }
+
+        // Find primary vowel nucleus index
+        let vIdx = phonemes.findIndex((p) => ARPA_VOWEL_SET.has(p));
+        if (vIdx < 0) {
+          phonemes = [...phonemes, 'AH'];
+          vIdx = phonemes.length - 1;
+        }
+
+        const onset = phonemes.slice(0, vIdx).filter((p) => !ARPA_VOWEL_SET.has(p));
+        const nucleus = phonemes[vIdx];
+        const coda = phonemes.slice(vIdx + 1).filter((p) => !ARPA_VOWEL_SET.has(p));
+        const trajectory = ARPA_VOWELS[nucleus] || ARPA_VOWELS.AH;
+        const isNasal = phonemes.some((p) => p === 'M' || p === 'N' || p === 'NG');
+        const normalized = raw.toLowerCase().replace(/[^a-z]/g, '') || nucleus.toLowerCase();
+
+        return {
+          raw,
+          normalized,
+          phonemes,
+          hint: phonemes.join(' '),
+          onset,
+          nucleus,
+          coda,
+          isNasal,
+          trajectory
+        };
+      }
+
+      function tokenizeEnglishLyrics(text) {
+        // Split by whitespace; hyphenated words (e.g. twin-kle) expand to syllables using EN_DICT when available!
+        const chunks = String(text || '').trim().split(/\s+/).filter(Boolean);
+        const out = [];
+        for (const chunk of chunks) {
+          if (chunk === '-' || chunk === '0') {
+            out.push({ display: chunk, py: chunk, hanzi: '', arpa: parseEnglishPhonemes(chunk) });
+            continue;
+          }
+          if (chunk.includes('-') && !chunk.startsWith('[')) {
+            const parts = chunk.split('-').filter(Boolean);
+            const joined = parts.join('').toLowerCase().replace(/[^a-z]/g, '');
+            const dictSylls = EN_DICT[joined];
+            if (dictSylls && dictSylls.length === parts.length) {
+              parts.forEach((p, idx) => {
+                const arpaRaw = '[' + dictSylls[idx] + ']';
+                out.push({ display: p, py: p, hanzi: '', arpa: parseEnglishPhonemes(arpaRaw) });
+              });
+              continue;
+            }
+            // Fallback per syllable part
+            for (const p of parts) {
+              out.push({ display: p, py: p, hanzi: '', arpa: parseEnglishPhonemes(p) });
+            }
+            continue;
+          }
+          // Single token
+          const cleanWord = chunk.toLowerCase().replace(/[^a-z]/g, '');
+          if (EN_DICT[cleanWord] && EN_DICT[cleanWord].length > 1) {
+            const arpaRaw = '[' + EN_DICT[cleanWord].join(' ') + ']';
+            out.push({ display: chunk, py: chunk, hanzi: '', arpa: parseEnglishPhonemes(arpaRaw) });
+          } else if (EN_DICT[cleanWord]) {
+            const arpaRaw = '[' + EN_DICT[cleanWord][0] + ']';
+            out.push({ display: chunk, py: chunk, hanzi: '', arpa: parseEnglishPhonemes(arpaRaw) });
+          } else {
+            out.push({ display: chunk, py: chunk, hanzi: '', arpa: parseEnglishPhonemes(chunk) });
+          }
+        }
+        return { tokens: out, unmapped: [] };
+      }
 
       const INITIALS = [
         'zh', 'ch', 'sh',
@@ -1227,6 +1822,14 @@
           }
           // Check if token contains Hanzi
           if (/[\u4e00-\u9fff]/.test(tok)) {
+            if (window.pinyinPro && window.pinyinPro.pinyin) {
+              try {
+                const arr = window.pinyinPro.pinyin(tok, { toneType: 'none', type: 'array' });
+                const chars = [...tok];
+                arr.forEach((py, i) => out.push({ display: py, py: py, hanzi: chars[i] || '' }));
+                continue;
+              } catch (e) {}
+            }
             if (tok.length === 1 && HANZI_TO_PY[tok]) {
               out.push({ display: HANZI_TO_PY[tok], py: HANZI_TO_PY[tok], hanzi: tok });
             } else if (tok.length > 1) {
@@ -1254,8 +1857,9 @@
       // ============================================================
 
       const state = {
+        lang: 'zh',              // 'zh' | 'en'
         engine: 'formant',       // 'formant' | 'sample'
-        currentSong: 'molihua',
+        currentSong: 'fengheyu',
         status: 'stopped',       // 'stopped' | 'playing'
         runId: 0,
         bpm: 88,
@@ -1268,6 +1872,7 @@
         customSamples: new Map(), // pinyin_key -> AudioBuffer
         parsedUnits: [],          // aligned [{display, py, hanzi, jianpu, type, midi, durationBeats, startBeat, parsedPy}]
         activeIndex: -1,
+        customHanziOverlay: null,
         isRecording: false,
         mediaRecorder: null,
         recordedChunks: [],
@@ -1287,6 +1892,7 @@
       let convolver = null;
       let analyser = null;
       let noiseBuffer = null;
+      let renderBusOverride = null; // used synchronously during OfflineAudioContext scheduling
 
       function ensureAudioContext() {
         if (!audioCtx) {
@@ -1351,12 +1957,22 @@
         wetGain.gain.setTargetAtTime(r * 0.65, audioCtx.currentTime, 0.03);
       }
 
+      function getActiveNoise() {
+        return renderBusOverride ? renderBusOverride.noise : noiseBuffer;
+      }
+
       function routeToMaster(node) {
+        if (renderBusOverride) {
+          node.connect(renderBusOverride.dry);
+          node.connect(renderBusOverride.wet);
+          return;
+        }
         node.connect(dryGain);
         node.connect(convolver);
       }
 
       function trackNode(node) {
+        if (renderBusOverride) return node;
         state.activeNodes.push(node);
         return node;
       }
@@ -1409,9 +2025,9 @@
         const vowelDur = Math.max(0.08, durationSec - (vowelStart - startTime));
 
         // 1. Consonant noise burst / aspiration
-        if (consMeta && noiseBuffer) {
+        if (consMeta && getActiveNoise()) {
           const noise = trackNode(ctx.createBufferSource());
-          noise.buffer = noiseBuffer;
+          noise.buffer = getActiveNoise();
           const nFilter = trackNode(ctx.createBiquadFilter());
           const nGain = trackNode(ctx.createGain());
 
@@ -1558,6 +2174,168 @@
         srcTri.stop(noteEnd + 0.04);
       }
 
+
+      // English ARPAbet Formant Singing Synth (shares the exact same master/reverb/vibrato bus)
+      function scheduleArpabetNote(ctx, startTime, durationSec, freq, prevFreq, arpa) {
+        const onsetList = arpa.onset || [];
+        const codaList = arpa.coda || [];
+        let onsetDur = 0;
+        if (onsetList.length > 0 && getActiveNoise()) {
+          const perCons = Math.min(0.055, (durationSec * 0.28) / onsetList.length);
+          onsetList.forEach((sym, idx) => {
+            const meta = ARPA_CONSONANTS[sym];
+            if (!meta) return;
+            const cStart = startTime + idx * perCons * 0.72;
+            const cDur = Math.min(meta.dur, perCons + 0.015);
+            const noise = trackNode(ctx.createBufferSource());
+            noise.buffer = getActiveNoise();
+            const nFilter = trackNode(ctx.createBiquadFilter());
+            const nGain = trackNode(ctx.createGain());
+            nFilter.type = meta.kind === 'nasal' ? 'lowpass' : 'bandpass';
+            nFilter.frequency.setValueAtTime(meta.freq, cStart);
+            nFilter.Q.setValueAtTime(meta.q, cStart);
+            nGain.gain.setValueAtTime(0.0001, cStart);
+            nGain.gain.linearRampToValueAtTime(meta.gain, cStart + 0.008);
+            nGain.gain.exponentialRampToValueAtTime(0.0001, cStart + cDur);
+            noise.connect(nFilter);
+            nFilter.connect(nGain);
+            routeToMaster(nGain);
+            noise.start(cStart);
+            noise.stop(cStart + cDur + 0.02);
+            onsetDur += perCons * 0.55;
+          });
+        }
+
+        const codaReserve = codaList.length > 0 ? Math.min(0.075, durationSec * 0.2) : 0;
+        const vowelStart = startTime + Math.min(onsetDur, durationSec * 0.24);
+        const vowelDur = Math.max(0.08, durationSec - (vowelStart - startTime) - codaReserve * 0.55);
+        const noteEnd = startTime + durationSec;
+
+        // Glottal source
+        const srcSaw = trackNode(ctx.createOscillator());
+        const srcTri = trackNode(ctx.createOscillator());
+        srcSaw.type = 'sawtooth';
+        srcTri.type = 'triangle';
+        const glideFrom = prevFreq && Math.abs(Math.log2(freq / prevFreq)) < 0.7 ? prevFreq : freq * 0.986;
+        const glideEnd = vowelStart + Math.min(0.052, vowelDur * 0.22);
+        srcSaw.frequency.setValueAtTime(glideFrom, vowelStart);
+        srcSaw.frequency.exponentialRampToValueAtTime(freq, glideEnd);
+        srcTri.frequency.setValueAtTime(glideFrom, vowelStart);
+        srcTri.frequency.exponentialRampToValueAtTime(freq, glideEnd);
+
+        if (state.vibrato > 0.01 && vowelDur > 0.22) {
+          const lfo = trackNode(ctx.createOscillator());
+          const lfoGain = trackNode(ctx.createGain());
+          lfo.type = 'sine';
+          lfo.frequency.setValueAtTime(5.6, vowelStart);
+          const depthCents = state.vibrato * 28;
+          lfoGain.gain.setValueAtTime(0, vowelStart);
+          lfoGain.gain.linearRampToValueAtTime(0, vowelStart + Math.min(0.14, vowelDur * 0.28));
+          lfoGain.gain.linearRampToValueAtTime(depthCents, vowelStart + Math.min(0.32, vowelDur * 0.6));
+          lfo.connect(lfoGain);
+          lfoGain.connect(srcSaw.detune);
+          lfoGain.connect(srcTri.detune);
+          lfo.start(vowelStart);
+          lfo.stop(noteEnd + 0.06);
+        }
+
+        const sourceMix = trackNode(ctx.createGain());
+        const sawGain = trackNode(ctx.createGain());
+        const triGain = trackNode(ctx.createGain());
+        sawGain.gain.value = 0.54;
+        triGain.gain.value = 0.46;
+        srcSaw.connect(sawGain); srcTri.connect(triGain);
+        sawGain.connect(sourceMix); triGain.connect(sourceMix);
+
+        const tilt = trackNode(ctx.createBiquadFilter());
+        tilt.type = 'lowpass';
+        tilt.frequency.setValueAtTime(3500, vowelStart);
+        sourceMix.connect(tilt);
+
+        const f1 = trackNode(ctx.createBiquadFilter());
+        const f2 = trackNode(ctx.createBiquadFilter());
+        const f3 = trackNode(ctx.createBiquadFilter());
+        const g1 = trackNode(ctx.createGain());
+        const g2 = trackNode(ctx.createGain());
+        const g3 = trackNode(ctx.createGain());
+        f1.type = 'bandpass'; f1.Q.value = 5.4; g1.gain.value = 1.0;
+        f2.type = 'bandpass'; f2.Q.value = 7.4; g2.gain.value = 0.8;
+        f3.type = 'bandpass'; f3.Q.value = 9.4; g3.gain.value = 0.44;
+
+        const traj = arpa.trajectory || ARPA_VOWELS.AH;
+        const first = traj[0];
+        f1.frequency.setValueAtTime(first[0], vowelStart);
+        f2.frequency.setValueAtTime(first[1], vowelStart);
+        f3.frequency.setValueAtTime(first[2], vowelStart);
+        if (traj.length >= 2) {
+          const mid = vowelStart + vowelDur * 0.45;
+          const end = vowelStart + vowelDur * 0.88;
+          f1.frequency.linearRampToValueAtTime(first[0], mid);
+          f2.frequency.linearRampToValueAtTime(first[1], mid);
+          f3.frequency.linearRampToValueAtTime(first[2], mid);
+          f1.frequency.linearRampToValueAtTime(traj[1][0], end);
+          f2.frequency.linearRampToValueAtTime(traj[1][1], end);
+          f3.frequency.linearRampToValueAtTime(traj[1][2], end);
+        }
+
+        const voiceSum = trackNode(ctx.createGain());
+        tilt.connect(f1); f1.connect(g1); g1.connect(voiceSum);
+        tilt.connect(f2); f2.connect(g2); g2.connect(voiceSum);
+        tilt.connect(f3); f3.connect(g3); g3.connect(voiceSum);
+
+        if (arpa.isNasal) {
+          const nasal = trackNode(ctx.createBiquadFilter());
+          const nasalGain = trackNode(ctx.createGain());
+          nasal.type = 'bandpass';
+          nasal.frequency.value = 265;
+          nasal.Q.value = 3.5;
+          nasalGain.gain.value = 0.25;
+          tilt.connect(nasal);
+          nasal.connect(nasalGain);
+          nasalGain.connect(voiceSum);
+        }
+
+        const env = trackNode(ctx.createGain());
+        const attack = Math.min(0.03, vowelDur * 0.2);
+        const release = Math.min(0.08, vowelDur * 0.28);
+        env.gain.setValueAtTime(0.0001, vowelStart);
+        env.gain.linearRampToValueAtTime(0.88, vowelStart + attack);
+        env.gain.setValueAtTime(0.76, Math.max(vowelStart + attack, noteEnd - release));
+        env.gain.exponentialRampToValueAtTime(0.0001, noteEnd + 0.02);
+
+        voiceSum.connect(env);
+        routeToMaster(env);
+        srcSaw.start(vowelStart);
+        srcTri.start(vowelStart);
+        srcSaw.stop(noteEnd + 0.04);
+        srcTri.stop(noteEnd + 0.04);
+
+        // Trailing coda consonants (subtle crisp closure)
+        if (codaList.length > 0 && getActiveNoise()) {
+          const tailSym = codaList[codaList.length - 1];
+          const meta = ARPA_CONSONANTS[tailSym];
+          if (meta) {
+            const cStart = Math.max(vowelStart + vowelDur * 0.72, noteEnd - Math.min(meta.dur, 0.065));
+            const cDur = Math.min(meta.dur, 0.065);
+            const noise = trackNode(ctx.createBufferSource());
+            noise.buffer = getActiveNoise();
+            const nFilter = trackNode(ctx.createBiquadFilter());
+            const nGain = trackNode(ctx.createGain());
+            nFilter.type = meta.kind === 'nasal' ? 'lowpass' : 'bandpass';
+            nFilter.frequency.setValueAtTime(meta.freq, cStart);
+            nFilter.Q.setValueAtTime(meta.q, cStart);
+            nGain.gain.setValueAtTime(0.0001, cStart);
+            nGain.gain.linearRampToValueAtTime(meta.gain * 0.65, cStart + 0.008);
+            nGain.gain.exponentialRampToValueAtTime(0.0001, cStart + cDur);
+            noise.connect(nFilter);
+            nFilter.connect(nGain);
+            routeToMaster(nGain);
+            noise.start(cStart);
+            noise.stop(cStart + cDur + 0.02);
+          }
+        }
+      }
+
       // Custom Voice Sample Engine (per-syllable or pitch-shifted base sample)
       function scheduleSampleNote(ctx, startTime, durationSec, targetFreq, pyKey) {
         const customBuf = state.customSamples.get(pyKey);
@@ -1653,11 +2431,20 @@
             const tDur = uDurBeats * beatSec;
 
             if (state.engine === 'formant') {
-              scheduleFormantNote(ctx, tStart, tDur, freq, prevFreq, u.parsedPy);
-            } else {
-              const ok = scheduleSampleNote(ctx, tStart, tDur, freq, u.parsedPy.normalized);
-              if (!ok) {
+              if (state.lang === 'en' && u.arpa) {
+                scheduleArpabetNote(ctx, tStart, tDur, freq, prevFreq, u.arpa);
+              } else {
                 scheduleFormantNote(ctx, tStart, tDur, freq, prevFreq, u.parsedPy);
+              }
+            } else {
+              const sampleKey = state.lang === 'en' && u.arpa ? u.arpa.normalized : u.parsedPy.normalized;
+              const ok = scheduleSampleNote(ctx, tStart, tDur, freq, sampleKey);
+              if (!ok) {
+                if (state.lang === 'en' && u.arpa) {
+                  scheduleArpabetNote(ctx, tStart, tDur, freq, prevFreq, u.arpa);
+                } else {
+                  scheduleFormantNote(ctx, tStart, tDur, freq, prevFreq, u.parsedPy);
+                }
               }
             }
             prevFreq = freq;
@@ -1677,7 +2464,8 @@
 
         // Schedule soft piano-like chords every 4 beats if enabled
         if (state.accomp && singleIndex < 0) {
-          const song = DEMO_SONGS[state.currentSong];
+          const songBank = state.lang === 'en' ? EN_DEMO_SONGS : DEMO_SONGS;
+          const song = songBank[state.currentSong];
           const chordDegs = (song && song.chords) ? song.chords : [0, 4, 3, 0];
           const totalBars = Math.ceil(cursorBeats / 4);
           for (let bar = 0; bar < totalBars; bar++) {
@@ -1714,6 +2502,229 @@
         }
 
         state.rafId = requestAnimationFrame(tick);
+      }
+
+      // ============================================================
+      // 5b. Instant Offline WAV Export & TXT Score Export
+      // ============================================================
+
+      function getExportBaseName() {
+        const bank = state.lang === 'en' ? EN_DEMO_SONGS : DEMO_SONGS;
+        const song = bank[state.currentSong];
+        const activeLy = document.getElementById('lyricsInput').value.trim();
+        if (song && activeLy === song.lyrics.trim()) {
+          return song.title.toLowerCase().replace(/\s+/g, '-');
+        }
+        return 'custom-song';
+      }
+
+      function encodeAudioBufferToWav(audioBuffer) {
+        const numChannels = Math.min(2, audioBuffer.numberOfChannels || 1);
+        const sampleRate = audioBuffer.sampleRate;
+        const numSamples = audioBuffer.length;
+
+        const channels = [];
+        let maxAbs = 0;
+        for (let c = 0; c < numChannels; c++) {
+          const data = audioBuffer.getChannelData(c);
+          channels.push(data);
+          for (let i = 0; i < numSamples; i++) {
+            const a = Math.abs(data[i]);
+            if (a > maxAbs) maxAbs = a;
+          }
+        }
+
+        // Soft peak limiter / normalization to 0.95 to avoid clipping
+        const normGain = maxAbs > 0.95 ? 0.95 / maxAbs : 1.0;
+
+        const bytesPerSample = 2;
+        const dataByteLength = numSamples * numChannels * bytesPerSample;
+        const buffer = new ArrayBuffer(44 + dataByteLength);
+        const view = new DataView(buffer);
+
+        function writeStr(offset, str) {
+          for (let i = 0; i < str.length; i++) {
+            view.setUint8(offset + i, str.charCodeAt(i));
+          }
+        }
+
+        // Standard 44-byte RIFF/WAVE header (16-bit PCM)
+        writeStr(0, 'RIFF');
+        view.setUint32(4, 36 + dataByteLength, true);
+        writeStr(8, 'WAVE');
+        writeStr(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true); // PCM
+        view.setUint16(22, numChannels, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
+        view.setUint16(32, numChannels * bytesPerSample, true);
+        view.setUint16(34, 16, true);
+        writeStr(36, 'data');
+        view.setUint32(40, dataByteLength, true);
+
+        let offset = 44;
+        for (let i = 0; i < numSamples; i++) {
+          for (let c = 0; c < numChannels; c++) {
+            const sample = Math.max(-1, Math.min(1, channels[c][i] * normGain));
+            view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7FFF, true);
+            offset += 2;
+          }
+        }
+
+        return buffer;
+      }
+
+      function triggerDownloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
+
+      async function exportWav() {
+        rebuildAlignment();
+        const units = state.parsedUnits;
+        if (!units || !units.length) {
+          showToast('请先输入唱词和简谱');
+          return;
+        }
+        if (state.engine === 'sample' && !state.baseSampleBuffer && state.customSamples.size === 0) {
+          showToast('人声采样模式下请先录制或上传人声，或切换回共振峰电子歌声');
+          return;
+        }
+
+        const OfflineAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        if (!OfflineAC) {
+          showToast('当前浏览器不支持 OfflineAudioContext 离线导出');
+          return;
+        }
+
+        const btn = document.getElementById('exportWavBtn');
+        const label = document.getElementById('exportWavLabel');
+        btn.disabled = true;
+        label.textContent = '正在生成…';
+        showToast('正在生成 WAV…');
+
+        try {
+          const sampleRate = 44100;
+          const beatSec = 60 / state.bpm;
+          let totalBeats = 0;
+          for (const u of units) {
+            totalBeats = Math.max(totalBeats, u.startBeat + u.durationBeats);
+          }
+          const reverbTailSec = state.reverb > 0.01 ? 1.6 : 0.35;
+          const startPad = 0.06;
+          const totalSec = Math.max(0.5, startPad + totalBeats * beatSec + reverbTailSec);
+          const frameCount = Math.ceil(totalSec * sampleRate);
+
+          const offCtx = new OfflineAC(2, frameCount, sampleRate);
+          const offMaster = offCtx.createGain();
+          offMaster.gain.value = 0.85;
+          const offDry = offCtx.createGain();
+          const offWet = offCtx.createGain();
+          const offConv = offCtx.createConvolver();
+          offConv.buffer = buildImpulseResponse(offCtx, 1.8, 2.6);
+
+          offDry.gain.value = 1 - state.reverb * 0.25;
+          offWet.gain.value = state.reverb * 0.65;
+
+          offDry.connect(offMaster);
+          offConv.connect(offWet);
+          offWet.connect(offMaster);
+          offMaster.connect(offCtx.destination);
+
+          const offNoise = buildNoiseBuffer(offCtx, 1.0);
+          renderBusOverride = { dry: offDry, wet: offConv, noise: offNoise };
+
+          try {
+            let prevFreq = null;
+            for (const u of units) {
+              if (u.type === 'note' && u.midi !== null) {
+                const freq = midiToFreq(u.midi + state.transpose);
+                const tStart = startPad + u.startBeat * beatSec;
+                const tDur = u.durationBeats * beatSec;
+                if (state.engine === 'formant') {
+                  if (state.lang === 'en' && u.arpa) {
+                    scheduleArpabetNote(offCtx, tStart, tDur, freq, prevFreq, u.arpa);
+                  } else {
+                    scheduleFormantNote(offCtx, tStart, tDur, freq, prevFreq, u.parsedPy);
+                  }
+                } else {
+                  const sampleKey = state.lang === 'en' && u.arpa ? u.arpa.normalized : u.parsedPy.normalized;
+                  const ok = scheduleSampleNote(offCtx, tStart, tDur, freq, sampleKey);
+                  if (!ok) {
+                    if (state.lang === 'en' && u.arpa) {
+                      scheduleArpabetNote(offCtx, tStart, tDur, freq, prevFreq, u.arpa);
+                    } else {
+                      scheduleFormantNote(offCtx, tStart, tDur, freq, prevFreq, u.parsedPy);
+                    }
+                  }
+                }
+                prevFreq = freq;
+              } else if (u.type === 'rest') {
+                prevFreq = null;
+              }
+            }
+
+            if (state.accomp) {
+              const songBank = state.lang === 'en' ? EN_DEMO_SONGS : DEMO_SONGS;
+              const song = songBank[state.currentSong];
+              const chordDegs = (song && song.chords) ? song.chords : [0, 4, 3, 0];
+              const totalBars = Math.ceil(totalBeats / 4);
+              for (let bar = 0; bar < totalBars; bar++) {
+                const deg = chordDegs[bar % chordDegs.length];
+                const rootMidi = 48 + SCALE_SEMITONES[deg % 7] + state.transpose;
+                scheduleChord(offCtx, startPad + bar * 4 * beatSec, 3.85 * beatSec, rootMidi);
+              }
+            }
+          } finally {
+            renderBusOverride = null;
+          }
+
+          const rendered = await offCtx.startRendering();
+          const wavBuffer = encodeAudioBufferToWav(rendered);
+          const filename = `${getExportBaseName()}.wav`;
+          triggerDownloadBlob(new Blob([wavBuffer], { type: 'audio/wav' }), filename);
+          showToast(`已导出 ${filename} (${(wavBuffer.byteLength / 1024).toFixed(0)} KB)`);
+        } catch (err) {
+          showToast('导出 WAV 失败，请重试');
+        } finally {
+          renderBusOverride = null;
+          btn.disabled = false;
+          label.textContent = '导出 WAV';
+        }
+      }
+
+      function exportLyricsTxt() {
+        rebuildAlignment();
+        if (!state.parsedUnits.length) {
+          showToast('请先输入唱词和简谱');
+          return;
+        }
+        const base = getExportBaseName();
+        const modeLabel = state.lang === 'en' ? 'English ARPAbet' : '中文拼音';
+        const lines = [
+          `拼音唱词实验室 v5 导出词谱`,
+          `曲名: ${base}`,
+          `模式: ${modeLabel} | BPM: ${state.bpm} | 变调: ${state.transpose >= 0 ? '+' + state.transpose : state.transpose}`,
+          '',
+          '简谱: ' + state.parsedUnits.map((u) => u.jianpu).join(' '),
+          '唱词: ' + state.parsedUnits.map((u) => u.type === 'rest' ? '0' : (u.type === 'hold' ? '-' : u.py)).join(' '),
+        ];
+        if (state.lang === 'zh' && state.parsedUnits.some((u) => u.hanzi)) {
+          lines.push('汉字: ' + state.parsedUnits.map((u) => u.type === 'rest' ? '0' : (u.type === 'hold' ? '-' : (u.hanzi || u.display))).join(' '));
+        }
+        if (state.lang === 'en') {
+          lines.push('音素: ' + state.parsedUnits.map((u) => u.type === 'note' ? `[${u.phonemeHint}]` : u.jianpu).join(' '));
+        }
+        const filename = `${base}.txt`;
+        triggerDownloadBlob(new Blob([lines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' }), filename);
+        showToast(`已导出 ${filename}`);
       }
 
       // ============================================================
@@ -1911,20 +2922,195 @@
       // 8. Parsing, Alignment & UI Rendering
       // ============================================================
 
+      const PAIR_EXAMPLE_TEXT = [
+        '1  2  3  5 | 5  3  2  -',
+        '走 过 了 许 | 多 风 和 雨',
+        '',
+        '3  4  5  6 | 5  3  2  -',
+        '才 知 道 生 | 活 不 容 易',
+        '',
+        '1  2  3  5 | 6  5  3  -',
+        '有 些 话 藏 | 在 心 底',
+        '',
+        '3  2  1  2 | 1  -  -  -',
+        '有 些 梦 还 | 没 放 弃'
+      ].join('\n');
+
+      function isJianpuLine(line) {
+        const cleaned = String(line || '').replace(/[|\s]/g, '');
+        if (!cleaned || !/[0-7]/.test(cleaned)) return false;
+        return /^[0-7#b',\-–—]+$/.test(cleaned);
+      }
+
+      function detectAndParseTwoLineScore(rawText) {
+        const rawLines = String(rawText || '')
+          .split(/\r?\n/)
+          .map((l) => l.replace(/\|/g, ' ').replace(/\s+/g, ' ').trim())
+          .filter(Boolean);
+
+        if (rawLines.length < 2) return null;
+
+        // Check if at least one adjacent pair is (jianpu, lyrics)
+        let hasPair = false;
+        for (let i = 0; i < rawLines.length - 1; i++) {
+          const a = isJianpuLine(rawLines[i]);
+          const b = isJianpuLine(rawLines[i + 1]);
+          if (a !== b) { hasPair = true; break; }
+        }
+        if (!hasPair) return null;
+
+        const allLyrics = [];
+        const allHanzi = [];
+        const allMelody = [];
+        const unmapped = [];
+        let hasHanzi = false;
+        let hasEnglish = false;
+        let pairedLines = 0;
+        let idx = 0;
+
+        while (idx < rawLines.length - 1) {
+          const lineA = rawLines[idx];
+          const lineB = rawLines[idx + 1];
+          let jpLine, lyLine;
+          if (isJianpuLine(lineA) && !isJianpuLine(lineB)) {
+            jpLine = lineA; lyLine = lineB; idx += 2;
+          } else if (!isJianpuLine(lineA) && isJianpuLine(lineB)) {
+            jpLine = lineB; lyLine = lineA; idx += 2;
+          } else {
+            idx += 1;
+            continue;
+          }
+
+          pairedLines += 1;
+          const jpTokens = jpLine.split(/\s+/).filter(Boolean).map((t) => (t === '–' || t === '—' ? '-' : t));
+          const lyItems = [];
+
+          if (/[\u4e00-\u9fff]/.test(lyLine)) {
+            hasHanzi = true;
+            for (const ch of lyLine) {
+              if (!/\s/.test(ch) && ch !== '|') lyItems.push(ch);
+            }
+          } else {
+            const parts = lyLine.split(/\s+/).filter(Boolean);
+            for (const part of parts) {
+              if (part.includes('-') && !part.startsWith('[') && part !== '-') {
+                part.split('-').filter(Boolean).forEach((s) => lyItems.push(s));
+              } else {
+                lyItems.push(part);
+              }
+            }
+            if (parts.some((p) => !/^(?:[bpmfdtnlgkhjqxzcsryw]?h?[aeiouv]+(?:ng?|r)?|-|0)$/i.test(p) && /[a-z]/i.test(p))) {
+              hasEnglish = true;
+            }
+          }
+
+          let lastPitch = null;
+          const total = Math.max(jpTokens.length, lyItems.length);
+          for (let i = 0; i < total; i++) {
+            const rawJp = i < jpTokens.length ? jpTokens[i] : '-';
+            const hasLyric = i < lyItems.length;
+            let finalJp = rawJp;
+
+            if (rawJp === '-') {
+              finalJp = (hasLyric && lastPitch) ? lastPitch : '-';
+            } else if (/^[#b]?[1-7][',]*$/.test(rawJp)) {
+              lastPitch = rawJp;
+            } else if (rawJp === '0') {
+              lastPitch = null;
+            }
+
+            allMelody.push(finalJp);
+
+            if (!hasLyric) {
+              allLyrics.push(finalJp === '0' ? '0' : '-');
+              allHanzi.push(finalJp === '0' ? '0' : '-');
+            } else {
+              const item = lyItems[i];
+              if (/[\u4e00-\u9fff]/.test(item)) {
+                if (HANZI_TO_PY[item]) {
+                  allLyrics.push(HANZI_TO_PY[item]);
+                } else {
+                  unmapped.push(item);
+                  allLyrics.push('a');
+                }
+                allHanzi.push(item);
+              } else {
+                allLyrics.push(item);
+                allHanzi.push('');
+              }
+            }
+          }
+        }
+
+        if (pairedLines === 0 || allMelody.length === 0) return null;
+        return {
+          pairedLines,
+          lang: (!hasHanzi && hasEnglish) ? 'en' : 'zh',
+          lyrics: allLyrics.join(' '),
+          hanziTokens: allHanzi,
+          melody: allMelody.join(' '),
+          sungCount: allLyrics.filter((t) => t !== '-' && t !== '0').length,
+          totalBeats: allMelody.length,
+          unmapped: [...new Set(unmapped)]
+        };
+      }
+
       function rebuildAlignment() {
-        const lyricsRaw = document.getElementById('lyricsInput').value;
-        const melodyRaw = document.getElementById('melodyInput').value;
+        const melodyEl = document.getElementById('melodyInput');
+        const lyricsEl = document.getElementById('lyricsInput');
+        let melodyRaw = melodyEl.value;
+        let lyricsRaw = lyricsEl.value;
 
-        const { tokens: lyTokens, unmapped } = tokenizeLyrics(lyricsRaw);
-        const jpTokens = melodyRaw.trim().split(/\s+/).filter(Boolean).map(parseJianpuToken);
+        // Auto-detect two-line alternating Jianpu + lyrics pasted directly into main Jianpu box!
+        const smartTwoLine = detectAndParseTwoLineScore(melodyRaw);
+        let smartUnmapped = [];
+        let smartInfo = null;
 
-        document.getElementById('lyricsCount').textContent = `${lyTokens.length} 词`;
+        if (smartTwoLine) {
+          if (state.lang !== smartTwoLine.lang) {
+            state.lang = smartTwoLine.lang;
+            const enFlag = smartTwoLine.lang === 'en';
+            document.getElementById('langZhBtn').setAttribute('aria-selected', enFlag ? 'false' : 'true');
+            document.getElementById('langEnBtn').setAttribute('aria-selected', enFlag ? 'true' : 'false');
+            document.getElementById('langModeHint').textContent = enFlag
+              ? 'ARPAbet 音素 + 三共振峰双元音过渡'
+              : '中文声母 + 三共振峰元音过渡';
+            document.getElementById('lyricsLabelText').textContent = enFlag
+              ? '唱词 (英文 / 连字符音节 / ARPAbet)'
+              : '唱词 (拼音 / 内置常用汉字)';
+            renderSongPills();
+          }
+          lyricsRaw = smartTwoLine.lyrics;
+          melodyRaw = smartTwoLine.melody;
+          lyricsEl.value = lyricsRaw;
+          smartUnmapped = smartTwoLine.unmapped;
+          smartInfo = smartTwoLine;
+          state.customHanziOverlay = smartTwoLine.lang === 'zh' && smartTwoLine.hanziTokens.some(Boolean)
+            ? { lyricsKey: lyricsRaw.trim(), hanziTokens: smartTwoLine.hanziTokens }
+            : null;
+          document.querySelectorAll('.song-pill').forEach((p) => p.setAttribute('aria-pressed', 'false'));
+        } else {
+          state.customHanziOverlay = null;
+        }
+
+        const isEn = state.lang === 'en';
+        const effectiveLyrics = lyricsRaw.trim() ? lyricsRaw : 'la';
+
+        const { tokens: lyTokens, unmapped: tokUnmapped } = isEn
+          ? tokenizeEnglishLyrics(effectiveLyrics)
+          : tokenizeLyrics(effectiveLyrics);
+        const unmapped = smartUnmapped.length ? smartUnmapped : tokUnmapped;
+        const jpTokens = melodyRaw.replace(/\|/g, ' ').trim().split(/\s+/).filter(Boolean).map(parseJianpuToken);
+
+        document.getElementById('lyricsCount').textContent = `${lyricsRaw.trim() ? lyTokens.length : 0} ${isEn ? '音节' : '词'}`;
         document.getElementById('melodyCount').textContent = `${jpTokens.length} 音`;
 
-        const song = DEMO_SONGS[state.currentSong];
-        const demoHanziTokens = song && lyricsRaw.trim() === song.lyrics.trim()
-          ? song.hanzi.trim().split(/\s+/)
-          : null;
+        const song = !isEn ? DEMO_SONGS[state.currentSong] : null;
+        const demoHanziTokens = (state.customHanziOverlay && state.customHanziOverlay.lyricsKey === lyricsRaw.trim())
+          ? state.customHanziOverlay.hanziTokens
+          : (song && lyricsRaw.trim() === song.lyrics.trim()
+            ? song.hanzi.trim().split(/\s+/)
+            : null);
 
         const len = jpTokens.length;
         const units = [];
@@ -1932,7 +3118,7 @@
 
         for (let i = 0; i < len; i++) {
           const jp = jpTokens[i];
-          const ly = lyTokens[i] || { display: 'a', py: 'a', hanzi: '' };
+          const ly = lyTokens[i] || (!lyricsRaw.trim() ? { display: 'la', py: 'la', hanzi: '', arpa: isEn ? parseEnglishPhonemes('la') : null } : { display: 'a', py: 'a', hanzi: '', arpa: isEn ? parseEnglishPhonemes('a') : null });
           const hanziLabel = demoHanziTokens ? (demoHanziTokens[i] || '') : ly.hanzi;
 
           if (jp.type === 'hold' && activeUnit && activeUnit.type === 'note') {
@@ -1942,26 +3128,31 @@
               display: '—',
               py: '-',
               hanzi: '',
+              phonemeHint: '',
               jianpu: '-',
               type: 'hold',
               midi: activeUnit.midi,
               startBeat: i,
-              durationBeats: 0, // extended onto previous unit
-              parsedPy: activeUnit.parsedPy
+              durationBeats: 0,
+              parsedPy: activeUnit.parsedPy,
+              arpa: activeUnit.arpa
             });
           } else {
             const parsedPy = parsePinyin(ly.py);
+            const arpa = isEn ? (ly.arpa || parseEnglishPhonemes(ly.py)) : null;
             const u = {
               chipIndex: i,
-              display: jp.type === 'rest' ? '休' : (ly.display === '-' ? '—' : ly.display),
+              display: jp.type === 'rest' ? (isEn ? 'REST' : '休') : (ly.display === '-' ? '—' : ly.display),
               py: ly.py,
-              hanzi: (jp.type === 'rest' || hanziLabel === '-' || hanziLabel === '0') ? '' : hanziLabel,
+              hanzi: (isEn || jp.type === 'rest' || hanziLabel === '-' || hanziLabel === '0') ? '' : hanziLabel,
+              phonemeHint: (isEn && jp.type === 'note' && arpa) ? arpa.hint : '',
               jianpu: jp.raw,
               type: jp.type,
               midi: jp.midi,
               startBeat: i,
               durationBeats: 1,
-              parsedPy
+              parsedPy,
+              arpa
             };
             units.push(u);
             activeUnit = jp.type === 'note' ? u : null;
@@ -1975,17 +3166,27 @@
         document.getElementById('songSummary').textContent = `${noteCount} 个唱音 · 1=${keyNames[keyIdx]}`;
 
         const notice = document.getElementById('parserNotice');
-        if (unmapped.length > 0) {
+        if (!isEn && unmapped.length > 0) {
           notice.className = 'parser-notice warn';
           notice.lastElementChild.textContent = `未收录汉字「${unmapped.join(' ')}」暂以 "a" 代替；请直接用空格分隔拼音输入即可精准唱出。`;
         } else if (lyTokens.length !== jpTokens.length && jpTokens.length > 0) {
           notice.className = 'parser-notice warn';
-          notice.lastElementChild.textContent = `词数 (${lyTokens.length}) 与音符数 (${jpTokens.length}) 不一致，系统已按简谱长度对齐；建议保持 1 拼音对应 1 音符。`;
+          notice.lastElementChild.textContent = `${isEn ? '音节数' : '词数'} (${lyTokens.length}) 与音符数 (${jpTokens.length}) 不一致，系统已按简谱长度对齐。`;
+        } else if (isEn) {
+          notice.className = 'parser-notice';
+          notice.lastElementChild.innerHTML = '支持内置 200+ 常见歌词词典 + 规则式 G2P 兜底；多音节词可用连字符拆分（如 <code>twin-kle</code>），或直接输入 ARPAbet 音素（如 <code>HH/AE/P/IY</code> 或 <code>[HH AE]</code>）。';
+        } else if (smartInfo) {
+          notice.className = 'parser-notice';
+          notice.lastElementChild.textContent = `已自动识别简谱框中的 ${smartInfo.pairedLines} 组两行对照谱：${smartInfo.sungCount} 个唱音 / ${smartInfo.totalBeats} 拍，直接点击「播放唱词」即可开唱！`;
         } else {
           notice.className = 'parser-notice';
-          notice.lastElementChild.innerHTML = '内置示范曲汉字已自动映射拼音；输入未收录的自定义汉字时，请直接用空格分隔拼音输入（如 <code>ni hao shi jie</code>），无需联网加载字典。';
+          notice.lastElementChild.innerHTML = '直接把两行对照谱（简谱行 + 歌词行，支持 <code>|</code> 与 <code>-</code>）粘进简谱框就能直接唱；未收录汉字请改用空格分隔拼音。';
         }
 
+        const expWavBtn = document.getElementById('exportWavBtn');
+        if (expWavBtn && document.getElementById('exportWavLabel').textContent === '导出 WAV') {
+          expWavBtn.disabled = state.parsedUnits.length === 0;
+        }
         renderChips();
       }
 
@@ -2003,12 +3204,16 @@
             + (u.chipIndex === state.activeIndex ? ' is-active' : '');
           el.dataset.index = String(u.chipIndex);
 
-          const hasCustom = state.engine === 'sample' && u.type === 'note' && state.customSamples.has(u.parsedPy.normalized);
+          const sampleKey = state.lang === 'en' && u.arpa ? u.arpa.normalized : u.parsedPy.normalized;
+          const hasCustom = state.engine === 'sample' && u.type === 'note' && state.customSamples.has(sampleKey);
+          const subLine = state.lang === 'en'
+            ? `<span class="chip-phoneme" title="${escapeHtml(u.phonemeHint)}">${escapeHtml(u.phonemeHint)}</span>`
+            : `<span class="chip-hanzi">${escapeHtml(u.hanzi)}</span>`;
 
           el.innerHTML = `
             ${hasCustom ? '<span class="chip-source-dot" title="使用专属上传音频"></span>' : ''}
             <span class="chip-py">${escapeHtml(u.display)}</span>
-            <span class="chip-hanzi">${escapeHtml(u.hanzi)}</span>
+            ${subLine}
             <span class="chip-jianpu">${escapeHtml(u.jianpu)}</span>
           `;
 
@@ -2040,8 +3245,47 @@
         btn.classList.toggle('btn-primary', !playing);
       }
 
+      function renderSongPills() {
+        const row = document.getElementById('songRow');
+        const bank = state.lang === 'en' ? EN_DEMO_SONGS : DEMO_SONGS;
+        row.innerHTML = '<span class="section-title" style="margin-right:4px">示范曲</span>';
+        for (const [id, song] of Object.entries(bank)) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'song-pill';
+          btn.dataset.song = id;
+          btn.textContent = song.title;
+          btn.setAttribute('aria-pressed', id === state.currentSong ? 'true' : 'false');
+          btn.addEventListener('click', () => loadSong(id));
+          row.appendChild(btn);
+        }
+      }
+
+      function setLanguage(lang) {
+        if (state.lang === lang) return;
+        stopPlayback();
+        state.lang = lang;
+        const isEn = lang === 'en';
+        document.getElementById('langZhBtn').setAttribute('aria-selected', isEn ? 'false' : 'true');
+        document.getElementById('langEnBtn').setAttribute('aria-selected', isEn ? 'true' : 'false');
+        document.getElementById('langModeHint').textContent = isEn
+          ? 'ARPAbet 音素 + 三共振峰双元音过渡'
+          : '中文声母 + 三共振峰元音过渡';
+        document.getElementById('lyricsLabelText').textContent = isEn
+          ? '唱词 (英文 / 连字符音节 / ARPAbet)'
+          : '唱词 (拼音 / 内置常用汉字)';
+        document.getElementById('lyricsInput').placeholder = isEn
+          ? '例如: twin-kle twin-kle lit-tle star -'
+          : '例如: hao yi duo mei li de mo li hua -';
+        const firstId = isEn ? 'twinkle' : 'fengheyu';
+        state.currentSong = firstId;
+        renderSongPills();
+        loadSong(firstId);
+      }
+
       function loadSong(id) {
-        const song = DEMO_SONGS[id];
+        const bank = state.lang === 'en' ? EN_DEMO_SONGS : DEMO_SONGS;
+        const song = bank[id];
         if (!song) return;
         stopPlayback();
         state.currentSong = id;
@@ -2107,6 +3351,14 @@
         applyTheme(cur === 'dark' ? 'light' : 'dark');
       });
 
+      document.getElementById('fillPairChipBtn').addEventListener('click', () => {
+        if (state.status === 'playing') stopPlayback();
+        document.getElementById('melodyInput').value = PAIR_EXAMPLE_TEXT;
+        rebuildAlignment();
+        showToast('已填入两行对照谱示例，直接点播放即可开唱');
+      });
+      document.getElementById('langZhBtn').addEventListener('click', () => setLanguage('zh'));
+      document.getElementById('langEnBtn').addEventListener('click', () => setLanguage('en'));
       document.getElementById('engineFormantBtn').addEventListener('click', () => setEngine('formant'));
       document.getElementById('engineSampleBtn').addEventListener('click', () => setEngine('sample'));
 
@@ -2126,8 +3378,11 @@
 
       document.getElementById('playStopBtn').addEventListener('click', () => {
         if (state.status === 'playing') stopPlayback();
-        else startPlayback(-1);
+        else { rebuildAlignment(); startPlayback(-1); }
       });
+
+      document.getElementById('exportWavBtn').addEventListener('click', exportWav);
+      document.getElementById('exportTxtBtn').addEventListener('click', exportLyricsTxt);
 
       document.getElementById('accompToggle').addEventListener('click', (e) => {
         state.accomp = !state.accomp;
@@ -2175,7 +3430,8 @@
       } catch (_) {}
       applyTheme(initialTheme);
 
-      loadSong('molihua');
+      renderSongPills();
+      loadSong('fengheyu');
       drawVisualizer();
     })();
   </script>
