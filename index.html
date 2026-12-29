@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>拼音唱词实验室 v6 · 离线 WAV 导出</title>
+  <title>拼音唱词实验室 v8 · 谐波+噪声声码器</title>
   <style>
     :root {
       --bg: #f4f7fc;
@@ -282,6 +282,51 @@
       box-shadow: var(--shadow-sm);
     }
 
+        /* A/B Neural Coarticulation Bar */
+    .ab-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      border-top: 1px solid var(--outline-subtle);
+    }
+    .ab-segmented {
+      display: inline-grid;
+      grid-template-columns: repeat(3, auto);
+      gap: 4px;
+      background: var(--surface-variant);
+      padding: 4px;
+      border-radius: var(--radius-pill);
+    }
+    .ab-segmented button {
+      height: 34px;
+      padding: 0 14px;
+      font-size: 0.8rem;
+      background: transparent;
+      color: var(--text-muted);
+      border: none;
+    }
+    .ab-segmented button[aria-selected="true"] {
+      background: var(--surface);
+      color: var(--primary);
+      box-shadow: var(--shadow-sm);
+    }
+    .model-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      background: var(--surface-soft);
+      border: 1px solid var(--outline-subtle);
+      color: var(--text-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      cursor: help;
+    }
     /* Sample Voice Panel */
     .sample-panel {
       background: var(--surface-soft);
@@ -416,7 +461,7 @@
     }
     .lang-segmented {
       display: inline-grid;
-      grid-template-columns: auto auto;
+      grid-template-columns: repeat(3, auto);
       gap: 4px;
       background: var(--surface-variant);
       padding: 4px;
@@ -736,6 +781,7 @@
 
     /* Mobile Responsive */
     @media (max-width: 760px) {
+      .ab-segmented { grid-template-columns: 1fr; width: 100%; border-radius: var(--radius-md); }
       body {
         padding: 12px 12px 32px;
       }
@@ -780,7 +826,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v6</span></h1>
+          <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v8</span></h1>
           <p class="brand-subtitle">离线 Web Audio 共振峰歌声合成 · 中文拼音 / English ARPAbet 双语 · 自录人声变调嵌入</p>
         </div>
       </div>
@@ -831,6 +877,17 @@
           </svg>
           人声采样模式
         </button>
+      </div>
+
+      <div id="abRow" class="ab-row">
+        <div class="ab-segmented" role="tablist" aria-label="A/B/C 切换合成内核">
+          <button id="modeClassicBtn" type="button" role="tab" aria-selected="false" data-mode="classic">经典共振峰 (v6)</button>
+          <button id="modeNeuralBtn" type="button" role="tab" aria-selected="false" data-mode="neural">微神经过渡 (v7)</button>
+          <button id="modeVocoderBtn" type="button" role="tab" aria-selected="true" data-mode="vocoder">谐波+噪声声码器 (v8)</button>
+        </div>
+        <span class="model-badge" title="受 picotts10k.py 启发：4-bit 打包声码器权重 752 字节 (1504 个参数，40 谐波带 + 24 噪声带 + 清浊音控制) + v7 Int8 协同发音 MLP 7,144 字节，共 7.71 KB。权重源自声学语音学频谱目标（非真人录音语料）。">
+          声码器 0.73 KB + MLP 7.0 KB · 40谐波+24噪声 · ±4上下文
+        </span>
       </div>
 
       <div id="samplePanel" class="sample-panel" hidden>
@@ -1859,6 +1916,7 @@
       const state = {
         lang: 'zh',              // 'zh' | 'en'
         engine: 'formant',       // 'formant' | 'sample'
+        synthMode: 'vocoder',    // 'classic' | 'neural' | 'vocoder'
         currentSong: 'fengheyu',
         status: 'stopped',       // 'stopped' | 'playing'
         runId: 0,
@@ -1880,6 +1938,439 @@
         rafId: null,
         vizRafId: null
       };
+
+      // ============================================================
+      // 3b. Tiny Quantized MLP Coarticulation Predictor (Int8, 7144 bytes)
+      //     Trained in pure NumPy on 18,000 synthetic acoustic-phonetic trajectories
+      //     (CV/VC locus equations, raised-cosine windows, diphthong S-curves, nasal coupling).
+      // ============================================================
+
+      const TINY_MLP_META = {
+        arch: [17, 80, 64, 8],
+        scales: {"W1": 0.00679192, "b1": 0.00450352, "W2": 0.00915978, "b2": 0.00203383, "W3": 0.00943752, "b3": 0.00066421},
+        rawBytes: 7144,
+        b64: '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'
+      };
+
+      let mlpDecoded = null;
+
+      function ensureMlpLoaded() {
+        if (mlpDecoded) return mlpDecoded;
+        const bin = atob(TINY_MLP_META.b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const i8 = new Int8Array(bytes.buffer);
+        const [inD, h1, h2, outD] = TINY_MLP_META.arch;
+        const sc = TINY_MLP_META.scales;
+
+        let offset = 0;
+        function take(len, scale) {
+          const arr = new Float32Array(len);
+          for (let i = 0; i < len; i++) arr[i] = i8[offset + i] * scale;
+          offset += len;
+          return arr;
+        }
+        mlpDecoded = {
+          inD, h1, h2, outD,
+          W1: take(inD * h1, sc.W1), b1: take(h1, sc.b1),
+          W2: take(h1 * h2, sc.W2),  b2: take(h2, sc.b2),
+          W3: take(h2 * outD, sc.W3),b3: take(outD, sc.b3)
+        };
+        return mlpDecoded;
+      }
+
+      function mlpForward(input17) {
+        const m = ensureMlpLoaded();
+        const a1 = new Float32Array(m.h1);
+        for (let j = 0; j < m.h1; j++) {
+          let sum = m.b1[j];
+          for (let i = 0; i < m.inD; i++) sum += input17[i] * m.W1[i * m.h1 + j];
+          a1[j] = Math.tanh(sum);
+        }
+        const a2 = new Float32Array(m.h2);
+        for (let j = 0; j < m.h2; j++) {
+          let sum = m.b2[j];
+          for (let i = 0; i < m.h1; i++) sum += a1[i] * m.W2[i * m.h2 + j];
+          a2[j] = Math.tanh(sum);
+        }
+        const out = new Float32Array(m.outD);
+        for (let j = 0; j < m.outD; j++) {
+          let sum = m.b3[j];
+          for (let i = 0; i < m.h2; i++) sum += a2[i] * m.W3[i * m.outD + j];
+          const v = Math.tanh(sum);
+          out[j] = Number.isFinite(v) ? v : 0;
+        }
+        return out;
+      }
+
+      function extractAcousticVec(info, isArpa) {
+        if (!info) return [0.55, 0.50, 0.72, 0, 0];
+        const traj = info.trajectory || [[520, 1320, 2550]];
+        const f = traj[0];
+        const hasDiph = traj.length > 1 ? 1 : 0;
+        const isCons = isArpa ? (info.onset && info.onset.length > 0 ? 1 : 0) : (info.initial ? 1 : 0);
+        return [
+          Math.max(0.2, Math.min(1, f[0] / 900)),
+          Math.max(0.2, Math.min(1, f[1] / 2600)),
+          Math.max(0.3, Math.min(1, f[2] / 3500)),
+          info.isNasal ? 1 : 0,
+          hasDiph || isCons ? 1 : 0
+        ];
+      }
+
+      function predictNeuralFrames(prevInfo, currInfo, nextInfo, midi, isArpa, numFrames = 16) {
+        const p = extractAcousticVec(prevInfo, isArpa);
+        const c = extractAcousticVec(currInfo, isArpa);
+        const n = extractAcousticVec(nextInfo, isArpa);
+        const pitchNorm = Math.max(-1, Math.min(1, ((midi || 60) - 60) / 24));
+        const inp = new Float32Array(17);
+        for (let i = 0; i < 5; i++) { inp[i] = p[i]; inp[5 + i] = c[i]; inp[10 + i] = n[i]; }
+        inp[16] = pitchNorm;
+
+        const frames = new Array(numFrames);
+        for (let k = 0; k < numFrames; k++) {
+          const t = numFrames > 1 ? k / (numFrames - 1) : 0.5;
+          inp[15] = t;
+          const y = mlpForward(inp);
+          frames[k] = {
+            t,
+            dF1: y[0] * 140,
+            dF2: y[1] * 320,
+            dF3: y[2] * 220,
+            dQ: y[3] * 0.35,
+            brightHz: y[4] * 900,
+            breath: Math.max(0, Math.min(1, (y[5] + 1) * 0.5)),
+            nasal: Math.max(0, Math.min(1, (y[6] + 1) * 0.5)),
+            energy: y[7] * 0.14
+          };
+        }
+        return frames;
+      }
+
+      function interpTrajectoryAt(traj, t) {
+        if (!traj || !traj.length) return [520, 1320, 2550];
+        if (traj.length === 1) return traj[0];
+        if (traj.length === 2) {
+          const u = t < 0.25 ? 0 : (t > 0.85 ? 1 : (t - 0.25) / 0.60);
+          return [
+            traj[0][0] + (traj[1][0] - traj[0][0]) * u,
+            traj[0][1] + (traj[1][1] - traj[0][1]) * u,
+            traj[0][2] + (traj[1][2] - traj[0][2]) * u
+          ];
+        }
+        if (t < 0.5) {
+          const u = t / 0.5;
+          return [
+            traj[0][0] + (traj[1][0] - traj[0][0]) * u,
+            traj[0][1] + (traj[1][1] - traj[0][1]) * u,
+            traj[0][2] + (traj[1][2] - traj[0][2]) * u
+          ];
+        }
+        const u = (t - 0.5) / 0.5;
+        return [
+          traj[1][0] + (traj[2][0] - traj[1][0]) * u,
+          traj[1][1] + (traj[2][1] - traj[1][1]) * u,
+          traj[1][2] + (traj[2][2] - traj[1][2]) * u
+        ];
+      }
+
+      // ============================================================
+      // 3c. 24 kHz Harmonic-plus-Noise Vocoder (v8)
+      //     Inspired by picotts10k.py: 4-bit packed weights (752 bytes),
+      //     40 harmonic bands + 24 noise bands + pitch + voicing, ±4 phoneme context window.
+      // ============================================================
+
+      const VOCODER_META = {
+        vKeys: ["a", "o", "e", "er", "i", "ii", "iii", "u", "v", "e_mid", "n_end", "ng_end", "AA", "AE", "AH", "AO", "EH", "ER", "IH", "IY", "UH", "UW"],
+        cKeys: ["S", "SH", "CH", "Z", "ZH", "JH", "F", "V", "TH", "DH", "H", "P", "T", "K", "B", "D", "G", "M", "N", "NG", "L", "R", "W", "Y"],
+        hBands: 40,
+        nBands: 24,
+        noiseCenters: [260.0, 305.0, 357.7, 419.6, 492.2, 577.3, 677.2, 794.3, 931.7, 1092.9, 1281.9, 1503.6, 1763.7, 2068.8, 2426.6, 2846.4, 3338.7, 3916.3, 4593.7, 5388.2, 6320.3, 7413.5, 8695.9, 10200.0],
+        packedBytes: 752,
+        b64: 'AB9ooQABNjEAAAAAAAAAAAAAAAAK+tIAAANlEAAAAAAAAAAAAAAAAAXxA7UAAUUgAAAAAAAAAAAAAAAAC/AC3YUQAAAAAAAAAAAAAAAAAACvEAAAACtxJVIAAAAAAAAAAAAAAC8wAAOkAkQQAAAAAAAAAAAAAAAATxAAADowFEEAAAAAAAAAAAAAAABvTFAAACVBAAAAAAAAAAAAAAAAAI8QAAGKNVIAAAAAAAAAAAAAAAAAAvIAAYgRRSAAAAAAAAAAAAAAAABvIAA5MANCAAAAAAAAAAAAAAAAAF8wSSAAE0IAAAAAAAAAAAAAAAAAAC9rUAACVBAAAAAAAAAAAAAAAAAAXxABlxJVEAAAAAAAAAAAAAAAAALyBaIAAlQQAAAAAAAAAAAAAAAAA/mRAAADUxAAAAAAAAAAAAAAAAAC8gAAaSE1IAAAAAAAAAAAAAAAAAvwA+uFEAAAAAAAAAAAAAAAAAAAH0AAAAaSJUEAAAAAAAAAAAAAAADPAAAAABmhFWIAAAAAAAAAAAAAAB9hmRAAJVIAAAAAAAAAAAAAAAAAj11AAAAmUQAAAAAAAAAAAAAAAAAAAAAAAAAAABWuxzEOAAAAAAABJq7rYhAADgAAAAAAASa9xzEAAC4AAAAAAAAAATaqcxB6AAAAAAABN5qEIQAAegAAAAAAAkiqYxAAAGoAAAAAAAASR6unQhALAAAAAAATV3ZCEAAAhwAAAAAAAAEkerljEAsAAAAAAAE0Z2QhAACHAAAAEkaby5ZCEAAALAAAE1i9ynQhAAAAAA0AAAAAAAJIvbhCAAANAAAAASR73JYxAAAADQASRndkMRAAAAAAAHcAAAAAASRnZCEAAAB3AAAAETV3ZCEAAAAAdyMyEAAAAAAAAAAAAOMRIyEQAAAAAAAAAADjEjMhAAAAAAAAAAAA4wABEiIRAAAAAAAAANIAAAAAEjMyEAAAAADTAAAREREAAAAAAAAA4gAAAAAAAREREAAAAOI='
+      };
+
+      const CONTEXT_WEIGHTS = [0.06, 0.12, 0.22, 0.42, 1.0, 0.42, 0.22, 0.12, 0.06]; // ±4 context
+      let vocoderDecoded = null;
+
+      function ensureVocoderLoaded() {
+        if (vocoderDecoded) return vocoderDecoded;
+        const bin = atob(VOCODER_META.b64);
+        const nibbles = new Uint8Array(bin.length * 2);
+        for (let i = 0; i < bin.length; i++) {
+          const byte = bin.charCodeAt(i);
+          nibbles[i * 2] = (byte >> 4) & 0x0F;
+          nibbles[i * 2 + 1] = byte & 0x0F;
+        }
+        let off = 0;
+        const vowels = {};
+        for (const k of VOCODER_META.vKeys) {
+          const arr = new Float32Array(VOCODER_META.hBands);
+          for (let h = 0; h < VOCODER_META.hBands; h++) arr[h] = nibbles[off++] / 15.0;
+          vowels[k] = arr;
+        }
+        const consonants = {};
+        for (const k of VOCODER_META.cKeys) {
+          const nEnv = new Float32Array(VOCODER_META.nBands);
+          for (let b = 0; b < VOCODER_META.nBands; b++) nEnv[b] = nibbles[off++] / 15.0;
+          const voicing = nibbles[off++] / 15.0;
+          const noiseLvl = nibbles[off++] / 15.0;
+          consonants[k] = { noise: nEnv, voicing, noiseLvl };
+        }
+        vocoderDecoded = { vowels, consonants };
+        return vocoderDecoded;
+      }
+
+      function mapPhonemeToConsProtoKey(sym) {
+        if (!sym) return null;
+        const u = String(sym).toUpperCase();
+        if (u === 'Q' || u === 'X' || u === 'C') return 'S';
+        if (u === 'HH') return 'H';
+        if (u === 'CH' || u === 'SH' || u === 'ZH' || u === 'JH' || u === 'TH' || u === 'DH' || u === 'NG') return u;
+        const v = ensureVocoderLoaded();
+        if (v.consonants[u]) return u;
+        if (u === 'J') return 'JH';
+        if (u === 'F' || u === 'V' || u === 'S' || u === 'Z' || u === 'P' || u === 'B' || u === 'T' || u === 'D' || u === 'K' || u === 'G' || u === 'M' || u === 'N' || u === 'L' || u === 'R' || u === 'W' || u === 'Y') return u;
+        return null;
+      }
+
+      function getVowelKeyFromFormants(f123) {
+        const vBank = ensureVocoderLoaded().vowels;
+        const f1 = f123[0], f2 = f123[1], f3 = f123[2];
+        // Fast closest-match prototype lookup inside the unpacked 22-vowel bank
+        const refs = [
+          ['a', 780, 1220, 2600], ['o', 480, 860, 2450], ['e', 520, 1320, 2550],
+          ['er', 480, 1360, 1680], ['i', 300, 2280, 3050], ['u', 320, 760, 2280],
+          ['v', 310, 1780, 2320], ['ii', 380, 1680, 2480], ['iii', 340, 1850, 2680],
+          ['AE', 700, 1740, 2480], ['EH', 560, 1800, 2560], ['IH', 400, 1980, 2650],
+          ['IY', 290, 2320, 3080], ['AA', 760, 1140, 2480], ['AO', 540, 860, 2420],
+          ['UH', 420, 1020, 2320], ['UW', 310, 740, 2280], ['n_end', 360, 1480, 2400],
+          ['ng_end', 390, 1080, 2350]
+        ];
+        let best = 'a', bestD = Infinity;
+        for (const r of refs) {
+          const d = Math.abs(f1 - r[1]) * 1.4 + Math.abs(f2 - r[2]) * 0.8 + Math.abs(f3 - r[3]) * 0.5;
+          if (d < bestD && vBank[r[0]]) { bestD = d; best = r[0]; }
+        }
+        return best;
+      }
+
+      // Pure-JS 24 kHz Harmonic-plus-Noise Vocoder renderer -> returns Float32Array PCM + sampleRate
+      function renderVocoderPCM(units, opts = {}) {
+        const vBank = ensureVocoderLoaded();
+        const sr = 24000;
+        const hop = 240; // 10 ms frame hop
+        const beatSec = 60 / (opts.bpm || state.bpm || 84);
+        const transpose = opts.transpose !== undefined ? opts.transpose : state.transpose;
+        const vibAmt = opts.vibrato !== undefined ? opts.vibrato : state.vibrato;
+        const revAmt = opts.reverb !== undefined ? opts.reverb : state.reverb;
+        const withAccomp = opts.accomp !== undefined ? opts.accomp : state.accomp;
+        const isEn = (opts.lang || state.lang) === 'en';
+        const startPadSec = 0.04;
+        const tailSec = revAmt > 0.01 ? 0.9 : 0.15;
+
+        let totalBeats = 0;
+        for (const u of units) totalBeats = Math.max(totalBeats, u.startBeat + u.durationBeats);
+        const totalSec = Math.max(0.4, startPadSec + totalBeats * beatSec + tailSec);
+        const totalSamples = Math.ceil(totalSec * sr);
+        const pcm = new Float32Array(totalSamples);
+
+        // Pre-build note list for ±4 context window
+        const notes = units.filter((u) => u.type === 'note' && u.midi !== null);
+        const H = VOCODER_META.hBands;
+        const NB = VOCODER_META.nBands;
+
+        // Deterministic white noise generator (fast LCG)
+        let seed = 133742;
+        const randNoise = () => {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          return (seed / 0x7FFFFFFF) - 1.0;
+        };
+
+        // Pre-compute biquad coefficients for 6 grouped regions covering the 24 noise bands
+        const nCenters = [420, 950, 1750, 2900, 4400, 6800];
+        const nState = nCenters.map(() => ({ x1: 0, x2: 0, y1: 0, y2: 0 }));
+        const nCoefs = nCenters.map((fc) => {
+          const w0 = 2 * Math.PI * fc / sr;
+          const alpha = Math.sin(w0) / (2 * 2.1);
+          const a0 = 1 + alpha;
+          return { b0: alpha / a0, b2: -alpha / a0, a1: (-2 * Math.cos(w0)) / a0, a2: (1 - alpha) / a0 };
+        });
+
+        let phase = 0;
+        let prevMidi = notes.length ? notes[0].midi + transpose : 60;
+
+        for (let ni = 0; ni < notes.length; ni++) {
+          const u = notes[ni];
+          const shiftedMidi = u.midi + transpose;
+          const targetF0 = midiToFreq(shiftedMidi);
+          const glideF0 = Math.abs(shiftedMidi - prevMidi) <= 9 ? midiToFreq(prevMidi) : targetF0 * 0.985;
+          prevMidi = shiftedMidi;
+
+          const startSample = Math.floor((startPadSec + u.startBeat * beatSec) * sr);
+          const durSec = Math.max(0.08, u.durationBeats * beatSec);
+          const nSamples = Math.min(totalSamples - startSample, Math.ceil(durSec * sr));
+          if (nSamples <= 0) continue;
+
+          // Build ±4 context blended harmonic envelope
+          const ctxBlend = new Float32Array(H);
+          let wSum = 0;
+          for (let d = -4; d <= 4; d++) {
+            const idx = ni + d;
+            if (idx < 0 || idx >= notes.length) continue;
+            const nu = notes[idx];
+            const nTraj = (isEn && nu.arpa) ? nu.arpa.trajectory : nu.parsedPy.trajectory;
+            const vk = getVowelKeyFromFormants(nTraj[0]);
+            const vEnv = vBank.vowels[vk];
+            const w = CONTEXT_WEIGHTS[d + 4] * (d === 0 ? 1.0 : 0.22);
+            for (let h = 0; h < H; h++) ctxBlend[h] += vEnv[h] * w;
+            wSum += w;
+          }
+          if (wSum > 0) for (let h = 0; h < H; h++) ctxBlend[h] /= wSum;
+
+          // Current syllable trajectory (start & end vowel targets)
+          const currTraj = (isEn && u.arpa) ? u.arpa.trajectory : u.parsedPy.trajectory;
+          const vk0 = getVowelKeyFromFormants(currTraj[0]);
+          const vkEnd = getVowelKeyFromFormants(currTraj[currTraj.length - 1]);
+          const env0 = vBank.vowels[vk0];
+          const envEnd = vBank.vowels[vkEnd];
+
+          // Consonant noise cue (onset)
+          const consSym = (isEn && u.arpa && u.arpa.onset.length)
+            ? u.arpa.onset[u.arpa.onset.length - 1]
+            : (!isEn && u.parsedPy.initial ? u.parsedPy.initial : null);
+          const consKey = mapPhonemeToConsProtoKey(consSym);
+          const consProto = consKey ? vBank.consonants[consKey] : null;
+          const consDurSec = consProto ? Math.min(0.085, durSec * 0.26) : 0;
+
+          // Group 24 noise bands into 6 fast resonator energies
+          const nGrp = new Float32Array(6);
+          if (consProto) {
+            for (let g = 0; g < 6; g++) {
+              let s = 0;
+              for (let j = 0; j < 4; j++) s += consProto.noise[g * 4 + j];
+              nGrp[g] = (s / 4) * consProto.noiseLvl;
+            }
+          }
+
+          // Render in 10 ms frames
+          const frameCount = Math.ceil(nSamples / hop);
+          const hAmp = new Float32Array(H);
+          for (let f = 0; f < frameCount; f++) {
+            const s0 = f * hop;
+            const s1 = Math.min(nSamples, s0 + hop);
+            const tNorm = s0 / nSamples;
+            const tSec = s0 / sr;
+
+            // Smooth S-curve diphthong glide + ±4 context blend at edges
+            const edgeCtx = Math.exp(-Math.pow(tNorm / 0.16, 2)) + Math.exp(-Math.pow((1 - tNorm) / 0.16, 2));
+            const diphMix = currTraj.length > 1 ? Math.max(0, Math.min(1, (tNorm - 0.28) / 0.56)) : 0;
+            const pitchBright = 1.0 + Math.max(-0.2, Math.min(0.28, (shiftedMidi - 60) / 36));
+            for (let h = 0; h < H; h++) {
+              const base = env0[h] * (1 - diphMix) + envEnd[h] * diphMix;
+              const blended = base * (1 - 0.35 * Math.min(1, edgeCtx)) + ctxBlend[h] * (0.35 * Math.min(1, edgeCtx));
+              // Lift upper harmonics gently with pitch register
+              hAmp[h] = blended * (h > 6 ? pitchBright : 1.0);
+            }
+
+            // Amplitude + voicing + breathy onset envelopes
+            const attack = Math.min(0.028, durSec * 0.18);
+            const release = Math.min(0.075, durSec * 0.25);
+            const ampEnv = tSec < attack ? tSec / attack : (durSec - tSec < release ? Math.max(0, (durSec - tSec) / release) : 1.0);
+            const consEnv = consProto && tSec < consDurSec ? (1.0 - tSec / consDurSec) : 0.0;
+            const voicing = consProto && tSec < consDurSec * 0.55 ? consProto.voicing : 1.0;
+
+            // Portamento pitch + delayed vibrato LFO
+            const glideU = Math.min(1, tSec / 0.055);
+            const vibEnv = vibAmt > 0.01 && tSec > 0.14 ? Math.min(1, (tSec - 0.14) / 0.18) : 0;
+            const vibCents = vibAmt * 26 * vibEnv * Math.sin(2 * Math.PI * 5.6 * tSec);
+            const f0 = (glideF0 + (targetF0 - glideF0) * glideU) * Math.pow(2, vibCents / 1200);
+            const maxH = Math.min(H, Math.floor((sr * 0.46) / Math.max(60, f0)));
+            const dPhase = 2 * Math.PI * f0 / sr;
+
+            for (let s = s0; s < s1; s++) {
+              // 40-band additive harmonic synthesis (phase continuous!)
+              let harmSum = 0;
+              if (voicing > 0.02) {
+                for (let h = 1; h <= maxH; h++) {
+                  const a = hAmp[h - 1];
+                  if (a > 0.015) harmSum += a * Math.sin(phase * h);
+                }
+              }
+              phase += dPhase;
+              if (phase > 2 * Math.PI * 1024) phase -= 2 * Math.PI * 1024;
+
+              // 24-band shaped noise (via 6 grouped resonant filters)
+              let noiseSum = 0;
+              if (consEnv > 0.01 || tSec < 0.04) {
+                const x = randNoise();
+                for (let g = 0; g < 6; g++) {
+                  const gAmt = nGrp[g] * consEnv;
+                  if (gAmt < 0.005) continue;
+                  const c = nCoefs[g], st = nState[g];
+                  const y = c.b0 * x + c.b2 * st.x2 - c.a1 * st.y1 - c.a2 * st.y2;
+                  st.x2 = st.x1; st.x1 = x; st.y2 = st.y1; st.y1 = y;
+                  noiseSum += y * gAmt;
+                }
+              }
+
+              const sample = (harmSum * 0.14 * voicing + noiseSum * 0.45) * ampEnv;
+              pcm[startSample + s] += Number.isFinite(sample) ? sample : 0;
+            }
+          }
+        }
+
+        // Optional soft piano-like additive chords
+        if (withAccomp && !opts.singleNote) {
+          const songBank = isEn ? EN_DEMO_SONGS : DEMO_SONGS;
+          const song = songBank[state.currentSong];
+          const chordDegs = (song && song.chords) ? song.chords : [0, 4, 3, 0];
+          const totalBars = Math.ceil(totalBeats / 4);
+          for (let bar = 0; bar < totalBars; bar++) {
+            const deg = chordDegs[bar % chordDegs.length];
+            const rootMidi = 48 + SCALE_SEMITONES[deg % 7] + transpose;
+            const cStart = Math.floor((startPadSec + bar * 4 * beatSec) * sr);
+            const cLen = Math.min(totalSamples - cStart, Math.floor(3.85 * beatSec * sr));
+            const freqs = [0, 4, 7].map((sm) => midiToFreq(rootMidi + sm));
+            for (let s = 0; s < cLen; s++) {
+              const t = s / sr;
+              const env = t < 0.025 ? t / 0.025 : Math.exp(-t * 1.15);
+              let ch = 0;
+              for (let k = 0; k < 3; k++) {
+                ch += Math.sin(2 * Math.PI * freqs[k] * t) * (k === 0 ? 0.055 : 0.036);
+              }
+              pcm[cStart + s] += ch * env;
+            }
+          }
+        }
+
+        // Lightweight pure-JS feedback comb reverb (zero ConvolverNode dependency!)
+        if (revAmt > 0.02) {
+          const delays = [Math.floor(sr * 0.031), Math.floor(sr * 0.047), Math.floor(sr * 0.067)];
+          const fb = 0.42 + revAmt * 0.25;
+          const mix = revAmt * 0.36;
+          const wet = new Float32Array(totalSamples);
+          for (const d of delays) {
+            for (let i = d; i < totalSamples; i++) {
+              wet[i] += pcm[i - d] * 0.33 + wet[i - d] * (fb / delays.length);
+            }
+          }
+          for (let i = 0; i < totalSamples; i++) pcm[i] = pcm[i] * (1 - mix * 0.3) + wet[i] * mix;
+        }
+
+        // Safe peak normalization to 0.90 (zero NaN/clipping)
+        let peak = 0;
+        for (let i = 0; i < totalSamples; i++) {
+          if (!Number.isFinite(pcm[i])) pcm[i] = 0;
+          const a = Math.abs(pcm[i]);
+          if (a > peak) peak = a;
+        }
+        if (peak > 0.0001) {
+          const g = (peak > 0.90 ? 0.90 / peak : Math.min(1.8, 0.78 / peak));
+          for (let i = 0; i < totalSamples; i++) pcm[i] *= g;
+        }
+        return { pcm, sampleRate: sr, startPadSec, totalSec: totalSamples / sr };
+      }
 
       // ============================================================
       // 4. Web Audio Engine & DSP Helpers
@@ -2055,7 +2546,7 @@
       }
 
       // Built-in Formant Singing Synth (3 parallel bandpass formants + glottal source + consonants + vibrato)
-      function scheduleFormantNote(ctx, startTime, durationSec, freq, prevFreq, parsedPy) {
+      function scheduleFormantNote(ctx, startTime, durationSec, freq, prevFreq, parsedPy, neuralFrames) {
         const consMeta = parsedPy.initial ? CONSONANT_META[parsedPy.initial] : null;
         const consDur = consMeta ? Math.min(consMeta.dur, durationSec * 0.28) : 0;
         const vowelStart = startTime + (consMeta && (consMeta.kind === 'sibilant' || consMeta.kind === 'fricative' || consMeta.kind === 'plosive') ? consDur * 0.65 : 0);
@@ -2144,33 +2635,63 @@
         f3.type = 'bandpass'; f3.Q.value = 9.5; g3.gain.value = 0.42;
 
         const traj = parsedPy.trajectory;
-        const first = traj[0];
-        f1.frequency.setValueAtTime(first[0], vowelStart);
-        f2.frequency.setValueAtTime(first[1], vowelStart);
-        f3.frequency.setValueAtTime(first[2], vowelStart);
-
-        if (traj.length === 2) {
-          const mid = vowelStart + vowelDur * 0.46;
-          const end = vowelStart + vowelDur * 0.88;
-          f1.frequency.linearRampToValueAtTime(first[0], mid);
-          f2.frequency.linearRampToValueAtTime(first[1], mid);
-          f3.frequency.linearRampToValueAtTime(first[2], mid);
-          f1.frequency.linearRampToValueAtTime(traj[1][0], end);
-          f2.frequency.linearRampToValueAtTime(traj[1][1], end);
-          f3.frequency.linearRampToValueAtTime(traj[1][2], end);
-        } else if (traj.length >= 3) {
-          const t1 = vowelStart + vowelDur * 0.25;
-          const t2 = vowelStart + vowelDur * 0.62;
-          const t3 = vowelStart + vowelDur * 0.90;
-          f1.frequency.linearRampToValueAtTime(traj[1][0], t1);
-          f2.frequency.linearRampToValueAtTime(traj[1][1], t1);
-          f3.frequency.linearRampToValueAtTime(traj[1][2], t1);
-          f1.frequency.linearRampToValueAtTime(traj[2][0], t2);
-          f2.frequency.linearRampToValueAtTime(traj[2][1], t2);
-          f3.frequency.linearRampToValueAtTime(traj[2][2], t2);
-          f1.frequency.linearRampToValueAtTime(traj[2][0], t3);
-          f2.frequency.linearRampToValueAtTime(traj[2][1], t3);
-          f3.frequency.linearRampToValueAtTime(traj[2][2], t3);
+        if (neuralFrames && neuralFrames.length > 1) {
+          // Tiny neural coarticulation curve (16 smooth frames)
+          for (let k = 0; k < neuralFrames.length; k++) {
+            const fr = neuralFrames[k];
+            const ft = vowelStart + fr.t * vowelDur;
+            const baseF = interpTrajectoryAt(traj, fr.t);
+            const ff1 = Math.max(220, Math.min(1150, baseF[0] + fr.dF1));
+            const ff2 = Math.max(550, Math.min(2850, baseF[1] + fr.dF2));
+            const ff3 = Math.max(1500, Math.min(3700, baseF[2] + fr.dF3));
+            const qScale = Math.max(0.65, Math.min(1.45, 1 + fr.dQ));
+            const brightF = Math.max(1900, Math.min(4800, 3400 + fr.brightHz));
+            if (k === 0) {
+              f1.frequency.setValueAtTime(ff1, ft);
+              f2.frequency.setValueAtTime(ff2, ft);
+              f3.frequency.setValueAtTime(ff3, ft);
+              f1.Q.setValueAtTime(5.5 * qScale, ft);
+              f2.Q.setValueAtTime(7.5 * qScale, ft);
+              f3.Q.setValueAtTime(9.5 * qScale, ft);
+              tilt.frequency.setValueAtTime(brightF, ft);
+            } else {
+              f1.frequency.linearRampToValueAtTime(ff1, ft);
+              f2.frequency.linearRampToValueAtTime(ff2, ft);
+              f3.frequency.linearRampToValueAtTime(ff3, ft);
+              f1.Q.linearRampToValueAtTime(5.5 * qScale, ft);
+              f2.Q.linearRampToValueAtTime(7.5 * qScale, ft);
+              f3.Q.linearRampToValueAtTime(9.5 * qScale, ft);
+              tilt.frequency.linearRampToValueAtTime(brightF, ft);
+            }
+          }
+        } else {
+          const first = traj[0];
+          f1.frequency.setValueAtTime(first[0], vowelStart);
+          f2.frequency.setValueAtTime(first[1], vowelStart);
+          f3.frequency.setValueAtTime(first[2], vowelStart);
+          if (traj.length === 2) {
+            const mid = vowelStart + vowelDur * 0.46;
+            const end = vowelStart + vowelDur * 0.88;
+            f1.frequency.linearRampToValueAtTime(first[0], mid);
+            f2.frequency.linearRampToValueAtTime(first[1], mid);
+            f3.frequency.linearRampToValueAtTime(first[2], mid);
+            f1.frequency.linearRampToValueAtTime(traj[1][0], end);
+            f2.frequency.linearRampToValueAtTime(traj[1][1], end);
+            f3.frequency.linearRampToValueAtTime(traj[1][2], end);
+          } else if (traj.length >= 3) {
+            const t1 = vowelStart + vowelDur * 0.25;
+            const t2 = vowelStart + vowelDur * 0.62;
+            const t3 = vowelStart + vowelDur * 0.90;
+            f1.frequency.linearRampToValueAtTime(traj[1][0], t1);
+            f2.frequency.linearRampToValueAtTime(traj[1][1], t1);
+            f3.frequency.linearRampToValueAtTime(traj[1][2], t1);
+            f1.frequency.linearRampToValueAtTime(traj[2][0], t2);
+            f2.frequency.linearRampToValueAtTime(traj[2][1], t2);
+            f3.frequency.linearRampToValueAtTime(traj[2][2], t2);
+            f1.frequency.linearRampToValueAtTime(traj[2][0], t3);
+            f2.frequency.linearRampToValueAtTime(traj[2][1], t3);
+            f3.frequency.linearRampToValueAtTime(traj[2][2], t3);
+          }
         }
 
         const voiceSum = trackNode(ctx.createGain());
@@ -2178,14 +2699,21 @@
         tilt.connect(f2); f2.connect(g2); g2.connect(voiceSum);
         tilt.connect(f3); f3.connect(g3); g3.connect(voiceSum);
 
-        // Subtle nasal warmth for -n/-ng/m/n
-        if (parsedPy.isNasal) {
+        // Nasal warmth (dynamic neural coupling envelope in v7, static in v6)
+        if (parsedPy.isNasal || (neuralFrames && neuralFrames.some((fr) => fr.nasal > 0.18))) {
           const nasal = trackNode(ctx.createBiquadFilter());
           const nasalGain = trackNode(ctx.createGain());
           nasal.type = 'bandpass';
           nasal.frequency.value = 260;
           nasal.Q.value = 3.5;
-          nasalGain.gain.value = 0.28;
+          if (neuralFrames && neuralFrames.length > 1) {
+            nasalGain.gain.setValueAtTime(neuralFrames[0].nasal * 0.34, vowelStart);
+            for (let k = 1; k < neuralFrames.length; k++) {
+              nasalGain.gain.linearRampToValueAtTime(neuralFrames[k].nasal * 0.34, vowelStart + neuralFrames[k].t * vowelDur);
+            }
+          } else {
+            nasalGain.gain.value = 0.28;
+          }
           tilt.connect(nasal);
           nasal.connect(nasalGain);
           nasalGain.connect(voiceSum);
@@ -2213,7 +2741,7 @@
 
 
       // English ARPAbet Formant Singing Synth (shares the exact same master/reverb/vibrato bus)
-      function scheduleArpabetNote(ctx, startTime, durationSec, freq, prevFreq, arpa) {
+      function scheduleArpabetNote(ctx, startTime, durationSec, freq, prevFreq, arpa, neuralFrames) {
         const onsetList = arpa.onset || [];
         const codaList = arpa.coda || [];
         let onsetDur = 0;
@@ -2300,19 +2828,49 @@
         f3.type = 'bandpass'; f3.Q.value = 9.4; g3.gain.value = 0.44;
 
         const traj = arpa.trajectory || ARPA_VOWELS.AH;
-        const first = traj[0];
-        f1.frequency.setValueAtTime(first[0], vowelStart);
-        f2.frequency.setValueAtTime(first[1], vowelStart);
-        f3.frequency.setValueAtTime(first[2], vowelStart);
-        if (traj.length >= 2) {
-          const mid = vowelStart + vowelDur * 0.45;
-          const end = vowelStart + vowelDur * 0.88;
-          f1.frequency.linearRampToValueAtTime(first[0], mid);
-          f2.frequency.linearRampToValueAtTime(first[1], mid);
-          f3.frequency.linearRampToValueAtTime(first[2], mid);
-          f1.frequency.linearRampToValueAtTime(traj[1][0], end);
-          f2.frequency.linearRampToValueAtTime(traj[1][1], end);
-          f3.frequency.linearRampToValueAtTime(traj[1][2], end);
+        if (neuralFrames && neuralFrames.length > 1) {
+          for (let k = 0; k < neuralFrames.length; k++) {
+            const fr = neuralFrames[k];
+            const ft = vowelStart + fr.t * vowelDur;
+            const baseF = interpTrajectoryAt(traj, fr.t);
+            const ff1 = Math.max(220, Math.min(1150, baseF[0] + fr.dF1));
+            const ff2 = Math.max(550, Math.min(2850, baseF[1] + fr.dF2));
+            const ff3 = Math.max(1500, Math.min(3700, baseF[2] + fr.dF3));
+            const qScale = Math.max(0.65, Math.min(1.45, 1 + fr.dQ));
+            const brightF = Math.max(1900, Math.min(4800, 3500 + fr.brightHz));
+            if (k === 0) {
+              f1.frequency.setValueAtTime(ff1, ft);
+              f2.frequency.setValueAtTime(ff2, ft);
+              f3.frequency.setValueAtTime(ff3, ft);
+              f1.Q.setValueAtTime(5.4 * qScale, ft);
+              f2.Q.setValueAtTime(7.4 * qScale, ft);
+              f3.Q.setValueAtTime(9.4 * qScale, ft);
+              tilt.frequency.setValueAtTime(brightF, ft);
+            } else {
+              f1.frequency.linearRampToValueAtTime(ff1, ft);
+              f2.frequency.linearRampToValueAtTime(ff2, ft);
+              f3.frequency.linearRampToValueAtTime(ff3, ft);
+              f1.Q.linearRampToValueAtTime(5.4 * qScale, ft);
+              f2.Q.linearRampToValueAtTime(7.4 * qScale, ft);
+              f3.Q.linearRampToValueAtTime(9.4 * qScale, ft);
+              tilt.frequency.linearRampToValueAtTime(brightF, ft);
+            }
+          }
+        } else {
+          const first = traj[0];
+          f1.frequency.setValueAtTime(first[0], vowelStart);
+          f2.frequency.setValueAtTime(first[1], vowelStart);
+          f3.frequency.setValueAtTime(first[2], vowelStart);
+          if (traj.length >= 2) {
+            const mid = vowelStart + vowelDur * 0.45;
+            const end = vowelStart + vowelDur * 0.88;
+            f1.frequency.linearRampToValueAtTime(first[0], mid);
+            f2.frequency.linearRampToValueAtTime(first[1], mid);
+            f3.frequency.linearRampToValueAtTime(first[2], mid);
+            f1.frequency.linearRampToValueAtTime(traj[1][0], end);
+            f2.frequency.linearRampToValueAtTime(traj[1][1], end);
+            f3.frequency.linearRampToValueAtTime(traj[1][2], end);
+          }
         }
 
         const voiceSum = trackNode(ctx.createGain());
@@ -2458,8 +3016,64 @@
         const schedule = [];
         let prevFreq = null;
 
-        // Schedule vocal notes
+        // Build schedule timeline for chip highlight sync (shared across all 3 synth engines)
         let cursorBeats = 0;
+        for (const u of units) {
+          const uStart = singleIndex >= 0 ? 0 : u.startBeat;
+          const uDurBeats = u.durationBeats;
+          schedule.push({
+            chipIndex: u.chipIndex,
+            startOffset: uStart * beatSec,
+            endOffset: (uStart + uDurBeats) * beatSec,
+            label: u.display,
+            jianpu: u.jianpu
+          });
+          cursorBeats = Math.max(cursorBeats, uStart + uDurBeats);
+        }
+
+        // Fast-path: 24 kHz Harmonic-plus-Noise Vocoder (v8) plays as ONE rock-solid AudioBufferSourceNode!
+        if (state.engine === 'formant' && state.synthMode === 'vocoder') {
+          const vUnits = singleIndex >= 0 ? units.map((u) => ({ ...u, startBeat: 0 })) : units;
+          const rendered = renderVocoderPCM(vUnits, { singleNote: singleIndex >= 0 });
+          const buf = ctx.createBuffer(1, rendered.pcm.length, rendered.sampleRate);
+          buf.getChannelData(0).set(rendered.pcm);
+          const src = trackNode(ctx.createBufferSource());
+          src.buffer = buf;
+          // Direct clean path to masterGain (vocoder already includes built-in pure-JS comb reverb!)
+          if (masterGain) src.connect(masterGain);
+          else src.connect(ctx.destination);
+          src.start(startTime - rendered.startPadSec + 0.04);
+
+          const totalSec = cursorBeats * beatSec;
+          if (schedule.length > 0) {
+            setActiveChip(schedule[0].chipIndex);
+            document.getElementById('vizMeta').textContent = `${schedule[0].label} · 简谱 ${schedule[0].jianpu}`;
+          }
+          function tickVoc() {
+            if (state.runId !== myRunId) return;
+            const elapsed = ctx.currentTime - startTime;
+            if (elapsed >= totalSec + 0.1) { stopPlayback(); return; }
+            let found = -1;
+            for (let i = 0; i < schedule.length; i++) {
+              const item = schedule[i];
+              if (elapsed >= item.startOffset && elapsed < item.endOffset) {
+                found = item.chipIndex;
+                document.getElementById('vizMeta').textContent = `${item.label} · 简谱 ${item.jianpu}`;
+                break;
+              }
+            }
+            if (found >= 0 && found !== state.activeIndex) setActiveChip(found);
+            state.rafId = requestAnimationFrame(tickVoc);
+          }
+          state.rafId = requestAnimationFrame(tickVoc);
+          return;
+        }
+
+        // Helper to fetch adjacent note info for neural coarticulation
+        const allNoteUnits = units.filter((x) => x.type === 'note');
+        let noteCursor = 0;
+
+        // Schedule vocal notes (classic v6 / neural v7 / sample mode)
         for (const u of units) {
           const uStart = singleIndex >= 0 ? 0 : u.startBeat;
           const uDurBeats = u.durationBeats;
@@ -2469,20 +3083,35 @@
             const tStart = startTime + uStart * beatSec;
             const tDur = uDurBeats * beatSec;
 
+            const prevU = noteCursor > 0 ? allNoteUnits[noteCursor - 1] : null;
+            const nextU = noteCursor + 1 < allNoteUnits.length ? allNoteUnits[noteCursor + 1] : null;
+            noteCursor += 1;
+            const isEnNote = state.lang === 'en' && Boolean(u.arpa);
+            const neuralFrames = (state.synthMode === 'neural')
+              ? predictNeuralFrames(
+                  prevU ? (isEnNote ? prevU.arpa : prevU.parsedPy) : null,
+                  isEnNote ? u.arpa : u.parsedPy,
+                  nextU ? (isEnNote ? nextU.arpa : nextU.parsedPy) : null,
+                  shiftedMidi,
+                  isEnNote,
+                  16
+                )
+              : null;
+
             if (state.engine === 'formant') {
-              if (state.lang === 'en' && u.arpa) {
-                scheduleArpabetNote(ctx, tStart, tDur, freq, prevFreq, u.arpa);
+              if (isEnNote) {
+                scheduleArpabetNote(ctx, tStart, tDur, freq, prevFreq, u.arpa, neuralFrames);
               } else {
-                scheduleFormantNote(ctx, tStart, tDur, freq, prevFreq, u.parsedPy);
+                scheduleFormantNote(ctx, tStart, tDur, freq, prevFreq, u.parsedPy, neuralFrames);
               }
             } else {
-              const sampleKey = state.lang === 'en' && u.arpa ? u.arpa.normalized : u.parsedPy.normalized;
+              const sampleKey = isEnNote ? u.arpa.normalized : u.parsedPy.normalized;
               const ok = scheduleSampleNote(ctx, tStart, tDur, freq, sampleKey);
               if (!ok) {
-                if (state.lang === 'en' && u.arpa) {
-                  scheduleArpabetNote(ctx, tStart, tDur, freq, prevFreq, u.arpa);
+                if (isEnNote) {
+                  scheduleArpabetNote(ctx, tStart, tDur, freq, prevFreq, u.arpa, neuralFrames);
                 } else {
-                  scheduleFormantNote(ctx, tStart, tDur, freq, prevFreq, u.parsedPy);
+                  scheduleFormantNote(ctx, tStart, tDur, freq, prevFreq, u.parsedPy, neuralFrames);
                 }
               }
             }
@@ -2656,6 +3285,22 @@
         showToast('正在生成 WAV…');
 
         try {
+          // Fast-path: 24 kHz Harmonic-plus-Noise Vocoder (v8) instant WAV export!
+          if (state.engine === 'formant' && state.synthMode === 'vocoder') {
+            const rendered = renderVocoderPCM(units, { singleNote: false });
+            const mockBuf = {
+              numberOfChannels: 1,
+              sampleRate: rendered.sampleRate,
+              length: rendered.pcm.length,
+              getChannelData: () => rendered.pcm
+            };
+            const wavBuffer = encodeAudioBufferToWav(mockBuf);
+            const filename = `${getExportBaseName()}-hnv.wav`;
+            triggerDownloadBlob(new Blob([wavBuffer], { type: 'audio/wav' }), filename);
+            showToast(`已导出 ${filename} (${(wavBuffer.byteLength / 1024).toFixed(0)} KB)`);
+            return;
+          }
+
           const sampleRate = 44100;
           const beatSec = 60 / state.bpm;
           let totalBeats = 0;
@@ -2692,26 +3337,43 @@
           renderBusOverride = { dry: offDry, wet: offConv, noise: offNoise };
 
           try {
+            const offNotes = units.filter((x) => x.type === 'note');
+            let offNoteIdx = 0;
             let prevFreq = null;
             for (const u of units) {
               if (u.type === 'note' && u.midi !== null) {
-                const freq = midiToFreq(u.midi + state.transpose);
+                const shiftedMidi = u.midi + state.transpose;
+                const freq = midiToFreq(shiftedMidi);
                 const tStart = startPad + u.startBeat * beatSec;
                 const tDur = u.durationBeats * beatSec;
+                const prevU = offNoteIdx > 0 ? offNotes[offNoteIdx - 1] : null;
+                const nextU = offNoteIdx + 1 < offNotes.length ? offNotes[offNoteIdx + 1] : null;
+                offNoteIdx += 1;
+                const isEnNote = state.lang === 'en' && Boolean(u.arpa);
+                const neuralFrames = (state.synthMode === 'neural')
+                  ? predictNeuralFrames(
+                      prevU ? (isEnNote ? prevU.arpa : prevU.parsedPy) : null,
+                      isEnNote ? u.arpa : u.parsedPy,
+                      nextU ? (isEnNote ? nextU.arpa : nextU.parsedPy) : null,
+                      shiftedMidi,
+                      isEnNote,
+                      16
+                    )
+                  : null;
                 if (state.engine === 'formant') {
-                  if (state.lang === 'en' && u.arpa) {
-                    scheduleArpabetNote(offCtx, tStart, tDur, freq, prevFreq, u.arpa);
+                  if (isEnNote) {
+                    scheduleArpabetNote(offCtx, tStart, tDur, freq, prevFreq, u.arpa, neuralFrames);
                   } else {
-                    scheduleFormantNote(offCtx, tStart, tDur, freq, prevFreq, u.parsedPy);
+                    scheduleFormantNote(offCtx, tStart, tDur, freq, prevFreq, u.parsedPy, neuralFrames);
                   }
                 } else {
-                  const sampleKey = state.lang === 'en' && u.arpa ? u.arpa.normalized : u.parsedPy.normalized;
+                  const sampleKey = isEnNote ? u.arpa.normalized : u.parsedPy.normalized;
                   const ok = scheduleSampleNote(offCtx, tStart, tDur, freq, sampleKey);
                   if (!ok) {
-                    if (state.lang === 'en' && u.arpa) {
-                      scheduleArpabetNote(offCtx, tStart, tDur, freq, prevFreq, u.arpa);
+                    if (isEnNote) {
+                      scheduleArpabetNote(offCtx, tStart, tDur, freq, prevFreq, u.arpa, neuralFrames);
                     } else {
-                      scheduleFormantNote(offCtx, tStart, tDur, freq, prevFreq, u.parsedPy);
+                      scheduleFormantNote(offCtx, tStart, tDur, freq, prevFreq, u.parsedPy, neuralFrames);
                     }
                   }
                 }
@@ -2738,7 +3400,8 @@
 
           const rendered = await offCtx.startRendering();
           const wavBuffer = encodeAudioBufferToWav(rendered);
-          const filename = `${getExportBaseName()}.wav`;
+          const suffix = (state.engine === 'formant' && state.synthMode === 'neural') ? '-nn' : '';
+          const filename = `${getExportBaseName()}${suffix}.wav`;
           triggerDownloadBlob(new Blob([wavBuffer], { type: 'audio/wav' }), filename);
           showToast(`已导出 ${filename} (${(wavBuffer.byteLength / 1024).toFixed(0)} KB)`);
         } catch (err) {
@@ -2757,9 +3420,9 @@
           return;
         }
         const base = getExportBaseName();
-        const modeLabel = state.lang === 'en' ? 'English ARPAbet' : '中文拼音';
+        const modeLabel = (state.lang === 'en' ? 'English ARPAbet' : '中文拼音') + ' / ' + state.synthMode;
         const lines = [
-          `拼音唱词实验室 v6 导出词谱`,
+          `拼音唱词实验室 v8 导出词谱`,
           `曲名: ${base}`,
           `模式: ${modeLabel} | BPM: ${state.bpm} | 变调: ${state.transpose >= 0 ? '+' + state.transpose : state.transpose}`,
           '',
@@ -3366,6 +4029,7 @@
         document.getElementById('engineFormantBtn').setAttribute('aria-selected', engine === 'formant' ? 'true' : 'false');
         document.getElementById('engineSampleBtn').setAttribute('aria-selected', engine === 'sample' ? 'true' : 'false');
         document.getElementById('samplePanel').hidden = engine !== 'sample';
+        document.getElementById('abRow').hidden = engine !== 'formant';
         document.getElementById('engineHint').textContent = engine === 'formant'
           ? '即时可用：声母噪声 + 三共振峰 (F1/F2/F3) 元音过渡'
           : '优先使用对应拼音上传音频，否则对基准人声变调演唱';
@@ -3417,6 +4081,23 @@
       });
       document.getElementById('langZhBtn').addEventListener('click', () => setLanguage('zh'));
       document.getElementById('langEnBtn').addEventListener('click', () => setLanguage('en'));
+      function setSynthMode(mode) {
+        if (state.synthMode === mode) return;
+        stopPlayback();
+        state.synthMode = mode;
+        document.getElementById('modeClassicBtn').setAttribute('aria-selected', mode === 'classic' ? 'true' : 'false');
+        document.getElementById('modeNeuralBtn').setAttribute('aria-selected', mode === 'neural' ? 'true' : 'false');
+        document.getElementById('modeVocoderBtn').setAttribute('aria-selected', mode === 'vocoder' ? 'true' : 'false');
+        const labelMap = {
+          classic: '已切换至：经典共振峰 (v6)',
+          neural: '已切换至：微神经过渡 (v7)',
+          vocoder: '已切换至：谐波+噪声声码器 (v8)'
+        };
+        showToast(labelMap[mode] || mode);
+      }
+      document.getElementById('modeClassicBtn').addEventListener('click', () => setSynthMode('classic'));
+      document.getElementById('modeNeuralBtn').addEventListener('click', () => setSynthMode('neural'));
+      document.getElementById('modeVocoderBtn').addEventListener('click', () => setSynthMode('vocoder'));
       document.getElementById('engineFormantBtn').addEventListener('click', () => setEngine('formant'));
       document.getElementById('engineSampleBtn').addEventListener('click', () => setEngine('sample'));
 
@@ -3506,7 +4187,7 @@
       drawVisualizer();
     })();
   </script>
-<script id="url-params">(function(){
+<div style="text-align:center;margin:16px 0;font-size:14px"><a href="https://ye-tu-cang-lu.github.io/shiguang/">🏠 拾光主页</a> · 作者 <a href="https://x.com/Nokia_users">@Nokia_users</a> · <a href="https://t.me/YeTuCangLuHub">Telegram 频道</a> · <a href="https://github.com/ye-tu-cang-lu/pinyin-singing-lab/issues">意见反馈</a> · <a href="https://ye-tu-cang-lu.github.io/music-box/">🎵 音乐盒</a> · <a href="https://ye-tu-cang-lu.github.io/python-compiler/">🐍 编译器</a></div><button id="clearLyricsBtn" style="position:fixed;right:14px;bottom:74px;z-index:9999;padding:10px 14px;border-radius:999px;border:0;background:#ff3b30;color:#fff;font-size:14px">清空歌词</button><script>document.getElementById("clearLyricsBtn").onclick=function(){["lyricsInput","melodyInput"].forEach(function(id){var e=document.getElementById(id);if(e){e.value="";e.dispatchEvent(new Event("input",{bubbles:true}));}});};</script><script id="url-params">(function(){
 var q=new URLSearchParams(location.search),score=q.get("score"),lyrics=q.get("lyrics");
 if(!score&&!lyrics)return;
 setTimeout(function(){
@@ -3514,7 +4195,7 @@ setTimeout(function(){
   if(score&&m){m.value=score;m.dispatchEvent(new Event("input",{bubbles:true}));}
   if(lyrics&&l){l.value=lyrics;l.dispatchEvent(new Event("input",{bubbles:true}));}
   var n=document.getElementById("parserNotice");
-  if(n&&n.lastElementChild)n.lastElementChild.textContent="已从编译器带入乐谱/歌词，点「播放唱词」开始唱。";
+  if(n&&(n.lastElementChild||n))(n.lastElementChild||n).textContent="已从编译器带入乐谱/歌词，点「播放唱词」开始唱。";
 },400);
-})();</script><div style="text-align:center;margin:16px 0;font-size:14px"><a href="https://ye-tu-cang-lu.github.io/shiguang/">🏠 拾光主页</a> · 作者 <a href="https://x.com/Nokia_users">@Nokia_users</a> · <a href="https://t.me/YeTuCangLuHub">Telegram 频道</a> · <a href="https://github.com/ye-tu-cang-lu/pinyin-singing-lab/issues">意见反馈</a> · <a href="https://ye-tu-cang-lu.github.io/music-box/">🎵 音乐盒</a> · <a href="https://ye-tu-cang-lu.github.io/python-compiler/">🐍 编译器</a></div><button id="clearLyricsBtn" style="position:fixed;right:14px;bottom:74px;z-index:9999;padding:10px 14px;border-radius:999px;border:0;background:#ff3b30;color:#fff;font-size:14px">清空歌词</button><script>document.getElementById("clearLyricsBtn").onclick=function(){["lyricsInput","melodyInput"].forEach(function(id){var e=document.getElementById(id);if(e){e.value="";e.dispatchEvent(new Event("input",{bubbles:true}));}});};</script></body>
+})();</script></body>
 </html>
