@@ -3877,7 +3877,7 @@ footer {
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
       }
 
       async function exportWav() {
@@ -3900,6 +3900,7 @@ footer {
 
         const btn = document.getElementById('exportWavBtn');
         const label = document.getElementById('exportWavLabel');
+        state.exportingWav = true;
         btn.disabled = true;
         label.textContent = '正在生成…';
         showToast('正在生成 WAV…');
@@ -4028,7 +4029,8 @@ footer {
           showToast('导出 WAV 失败，请重试');
         } finally {
           renderBusOverride = null;
-          btn.disabled = false;
+          state.exportingWav = false;
+          btn.disabled = !state.parsedUnits || state.parsedUnits.length === 0;
           label.textContent = '导出 WAV';
         }
       }
@@ -4642,7 +4644,7 @@ footer {
         }
 
         const expWavBtn = document.getElementById('exportWavBtn');
-        if (expWavBtn && document.getElementById('exportWavLabel').textContent === '导出 WAV') {
+        if (expWavBtn && !state.exportingWav) {
           expWavBtn.disabled = state.parsedUnits.length === 0;
         }
         renderChips();
