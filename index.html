@@ -4507,9 +4507,20 @@ footer {
         }
 
         const isEn = state.lang === 'en';
-        const effectiveLyrics = lyricsRaw.trim() ? lyricsRaw : 'la';
+        const hasLyrics = !!lyricsRaw.trim();
+        const effectiveLyrics = hasLyrics ? lyricsRaw : '';
+        // No lyrics: sing solfege per scale degree instead of la-la.
+        // Display "sol" but sing pinyin "sou" (parsePinyin('sol') would fall back to "sa").
+        const SOLFEGE = [
+          { display: 'do', py: 'do' }, { display: 're', py: 're' },
+          { display: 'mi', py: 'mi' }, { display: 'fa', py: 'fa' },
+          { display: 'sol', py: 'sou' }, { display: 'la', py: 'la' },
+          { display: 'ti', py: 'ti' }
+        ];
 
-        const { tokens: lyTokens, unmapped: tokUnmapped } = isEn
+        const { tokens: lyTokens, unmapped: tokUnmapped } = !hasLyrics
+          ? { tokens: [], unmapped: [] }
+          : isEn
           ? tokenizeEnglishLyrics(effectiveLyrics)
           : state.lang === 'ja' && window.Pron ? window.Pron.jaTokens(effectiveLyrics)
           : state.lang === 'ko' && window.Pron ? window.Pron.koTokens(effectiveLyrics)
@@ -4547,7 +4558,8 @@ footer {
 
         for (let i = 0; i < len; i++) {
           const jp = jpTokens[i];
-          const ly = ((lyTokens.length===expanded.baseCount && jp.sourceIndex>=0) ? lyTokens[jp.sourceIndex] : lyTokens[i]) || (!lyricsRaw.trim() ? { display: 'la', py: 'la', hanzi: '', arpa: isEn ? parseEnglishPhonemes('la') : null } : { display: 'a', py: 'a', hanzi: '', arpa: isEn ? parseEnglishPhonemes('a') : null });
+          const solfege = SOLFEGE[((jp.degree || 1) - 1 + 7) % 7];
+          const ly = ((lyTokens.length===expanded.baseCount && jp.sourceIndex>=0) ? lyTokens[jp.sourceIndex] : lyTokens[i]) || (!hasLyrics ? { display: solfege.display, py: solfege.py, hanzi: '', arpa: isEn ? parseEnglishPhonemes(solfege.display) : null } : { display: 'a', py: 'a', hanzi: '', arpa: isEn ? parseEnglishPhonemes('a') : null });
           const hanziLabel = demoHanziTokens ? (demoHanziTokens[i] || '') : ly.hanzi;
 
           if (jp.type === 'hold' && activeUnit && activeUnit.type === 'note') {
@@ -4572,7 +4584,7 @@ footer {
             const arpa = isEn ? (ly.arpa || parseEnglishPhonemes(ly.py)) : null;
             const u = {
               chipIndex: i,
-              display: jp.type === 'rest' ? (isEn ? 'REST' : '休') : (ly.display === '-' ? '—' : ly.display),
+              display: jp.type === 'rest' ? (isEn ? 'REST' : '休') : jp.type === 'hold' ? '—' : (ly.display === '-' ? '—' : ly.display),
               py: ly.py,
               hanzi: (isEn || jp.type === 'rest' || hanziLabel === '-' || hanziLabel === '0') ? '' : hanziLabel,
               phonemeHint: (isEn && jp.type === 'note' && arpa) ? arpa.hint : '',
@@ -4605,6 +4617,15 @@ footer {
         if (!isEn && unmapped.length > 0) {
           notice.className = 'parser-notice warn';
           (notice.lastElementChild||notice).textContent = `未收录汉字「${unmapped.join(' ')}」暂以 "a" 代替；请直接用空格分隔拼音输入即可精准唱出。`;
+        } else if (!hasLyrics && jpTokens.length > 0) {
+          notice.className = 'parser-notice';
+          (notice.lastElementChild||notice).textContent = state.lang === 'en'
+            ? 'No lyrics: singing solfege do re mi fa sol la ti per note.'
+            : state.lang === 'ja'
+            ? '歌詞なし：各音を do re mi fa sol la ti で歌います。'
+            : state.lang === 'ko'
+            ? '가사 없음: 각 음을 do re mi fa sol la ti로 부릅니다.'
+            : '无歌词：按唱名 do re mi fa sol la ti 逐音演唱。';
         } else if (lyTokens.length !== jpTokens.length && jpTokens.length > 0) {
           notice.className = 'parser-notice warn';
           (notice.lastElementChild||notice).textContent = `${isEn ? '音节数' : '词数'} (${lyTokens.length}) 与音符数 (${jpTokens.length}) 不一致，系统已按简谱长度对齐。`;
