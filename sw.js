@@ -1,5 +1,5 @@
-const CACHE_NAME = "pinyin-lab-shell-v1";
-const APP_SHELL = ["./", "./index.html", "./vendor/pinyin-pro.js"];
+const CACHE_NAME = "pinyin-lab-shell-v2";
+const APP_SHELL = ["./", "./index.html", "./vendor/pinyin-pro.js", "./score-format.js"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
 });
