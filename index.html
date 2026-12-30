@@ -2028,19 +2028,21 @@ footer {
         let t = String(raw || '').trim()
           .replace(/－/g, '-').replace(/–/g, '-').replace(/—/g, '-')
           .replace(/•/g, '·').replace(/‧/g, '·');
-        if (!t || t === '0') return { raw: '0', type: 'rest', midi: null, durationBeats: 1 };
-        if (t === '-') return { raw: '-', type: 'hold', midi: null, durationBeats: 1 };
+        if (!t) return { raw: '0', type: 'rest', midi: null, durationBeats: 1 };
+        if (/^-+$/.test(t)) return { raw: t, type: 'hold', midi: null, durationBeats: t.length };
 
-        // Detect dotted note marker '·' (adds +0.5 beat!)
-        let isDotted = false;
-        if (t.includes('·')) {
-          isDotted = true;
-          t = t.replace(/·/g, '');
-        }
-        const dur = isDotted ? 1.5 : 1.0;
+        const suffixMatch = t.match(/([/]*)(·?)(-*)$/);
+        const suffix = suffixMatch ? suffixMatch[0] : '';
+        const base = suffix.length ? t.slice(0, -suffix.length) : t;
+        const slashCount = (suffix.match(/\//g) || []).length;
+        const dashCount = (suffix.match(/-/g) || []).length;
+        const isDotted = suffix.includes('·');
+        const durationBeats = (isDotted ? 1.5 : 1) / Math.pow(2, slashCount) + dashCount;
+
+        if (base === '0') return { raw: String(raw).trim(), type: 'rest', midi: null, durationBeats, isDotted };
 
         // Detect slur / melisma e.g. 4(3), 3(2), 2(1)
-        const slurMatch = t.match(/^([#b]?[1-7i][',.]*)\(([#b]?[1-7i][',.]*)\)$/i);
+        const slurMatch = base.match(/^([#b]?[1-7i][',.]*)\(([#b]?[1-7i][',.]*)\)$/i);
         if (slurMatch) {
           const n1 = parseSingleNotePitch(slurMatch[1]);
           const n2 = parseSingleNotePitch(slurMatch[2]);
@@ -2051,17 +2053,16 @@ footer {
               midi: n1.midi,
               slurToMidi: n2.midi,
               degree: n1.degree,
-              durationBeats: dur,
+              durationBeats,
               isDotted
             };
           }
         }
 
-        const single = parseSingleNotePitch(t);
-        if (!single) return { raw: t, type: 'rest', midi: null, durationBeats: 1, invalid: true };
-        return { raw: String(raw).trim(), type: 'note', midi: single.midi, degree: single.degree, durationBeats: dur, isDotted };
+        const single = parseSingleNotePitch(base);
+        if (!single) return { raw: String(raw).trim(), type: 'rest', midi: null, durationBeats: 1, invalid: true };
+        return { raw: String(raw).trim(), type: 'note', midi: single.midi, degree: single.degree, durationBeats, isDotted };
       }
-
       function midiToFreq(midi) {
         return 440 * Math.pow(2, (midi - 69) / 12);
       }
