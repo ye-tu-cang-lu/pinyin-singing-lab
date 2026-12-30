@@ -4926,7 +4926,7 @@ footer {
     return new Promise(function(resolve,reject){
       var image=new Image(),url=URL.createObjectURL(file);
       image.onload=function(){
-        var scale=Math.min(1,1800/image.width),canvas=document.createElement('canvas');
+        var scale=image.width<1600?Math.min(2.5,1600/image.width):Math.min(1,2400/image.width),canvas=document.createElement('canvas');
         canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);
         canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
         URL.revokeObjectURL(url);resolve([canvas]);
@@ -4989,16 +4989,48 @@ footer {
     });
     return notes;
   }
+  function ocrCanvas(canvas){
+    var c=document.createElement('canvas');c.width=canvas.width;c.height=canvas.height;
+    var ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(canvas,0,0);
+    try{var img=ctx.getImageData(0,0,c.width,c.height),d=img.data;
+      for(var i=0;i<d.length;i+=4){var g=d[i]*.3+d[i+1]*.59+d[i+2]*.11;var v=g<170?0:255;d[i]=d[i+1]=d[i+2]=v;d[i+3]=255;}
+      ctx.putImageData(img,0,0);}catch(e){}
+    return c;
+  }
   function recognizeText(canvases){
     say('正在加载文字识别库（首次需联网）…');
     return loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js').then(function(){
+      var opts={workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js',
+        corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5',
+        langPath:'https://tessdata.projectnaptha.com/4.0.0',gzip:true,
+        logger:function(m){if(m&&m.status==='recognizing text')say('正在识别简谱数字与歌词… '+Math.round((m.progress||0)*100)+'%');}};
       var chain=Promise.resolve(),texts=[];
       canvases.forEach(function(canvas){chain=chain.then(function(){
-        say('正在识别简谱数字与歌词…');return Tesseract.recognize(canvas,'chi_sim+eng');
+        say('正在识别简谱数字与歌词…');
+        return Tesseract.recognize(ocrCanvas(canvas),'chi_sim+eng',opts)
+          .catch(function(){return Tesseract.recognize(ocrCanvas(canvas),'eng',opts);});
       }).then(function(result){texts.push(result.data.text||'');});});
       return chain.then(function(){return texts.join('\n');});
     });
   }
+  function parseOcrText(text){
+    var lines=String(text||'').replace(/[０-９]/g,function(ch){return String(ch.charCodeAt(0)-65296);}).split('\n').map(function(l){return l.trim();}).filter(Boolean);
+    var digitLines=[],lyricLines=[];
+    lines.forEach(function(line){
+      var compact=line.replace(/\s/g,'');
+      var norm=line.replace(/[lI]/g,'1').replace(/O/g,'0');
+      var digits=norm.match(/[0-7]/g)||[];
+      var isDigitLine=digits.length>=2&&digits.length>=compact.length*.3;
+      if(isDigitLine){
+        var toks=norm.match(/[0-7]|[-—–]/g)||[];
+        digitLines.push(toks.map(function(t){return /[-—–]/.test(t)?'-':t;}).join(' '));
+      }else if(/[\u4e00-\u9fff]/.test(line)&&!/演唱|词曲|记谱|作词|作曲|编曲|原唱|翻唱|曲谱源|本曲谱|演唱者/.test(line)&&(line.match(/[\u4e00-\u9fff]/g)||[]).length>=4){
+        lyricLines.push(line.replace(/[^\u4e00-\u9fff，。！？、\s]/g,'').trim());
+      }
+    });
+    return{digits:digitLines.join(' ').split(/\s+/).filter(Boolean),lyrics:lyricLines.join(' ')};
+  }
+  window.__parseScoreOcr=parseOcrText;
   input.addEventListener('change',function(){
     var file=input.files&&input.files[0];input.value='';if(!file)return;
     var pdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name),image=file.type.indexOf('image/')===0||/\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name);
@@ -5010,23 +5042,14 @@ footer {
       return recognizeText(canvases).then(function(text){return{text:text,staff:staff};})
         .catch(function(error){return{text:'',staff:staff,ocrFail:true,error:error};});
     }).then(function(result){
-      var lines=result.text.split('\n').map(function(line){return line.trim();}).filter(Boolean);
-      var digitLines=[],lyricLines=[],started=false;
-      lines.forEach(function(line){
-        var digits=line.match(/[1-7]/g)||[],compact=line.replace(/\s/g,'');
-        if(!started&&digits.length>=3&&digits.length>=compact.length*.5)started=true;
-        if(!started)return;
-        if(digits.length>=3&&digits.length>=compact.length*.5)digitLines.push(digits.join(' '));
-        else if(/[\u4e00-\u9fff]/.test(line)&&!/演唱|词曲|记谱|作词|作曲|编曲|原唱|翻唱|曲谱源|本曲谱|演唱者/.test(line)&&(line.match(/[\u4e00-\u9fff]/g)||[]).length>=4)
-          lyricLines.push(line.replace(/[^\u4e00-\u9fff，。！？、\s]/g,'').trim());
-      });
-      var ocrDigits=digitLines.join(' ').split(/\s+/).filter(Boolean),score=[],source='';
+      var parsed=parseOcrText(result.text),lyrics=parsed.lyrics;
+      var ocrDigits=parsed.digits,score=[],source='';
       if(ocrDigits.length>=4){score=ocrDigits;source='简谱文字识别';}
       else if(result.staff.length>=4){score=result.staff.map(String);source='五线谱音符位置估算';}
       else if(ocrDigits.length){score=ocrDigits;source='简谱文字识别（结果较少）';}
       else{source='未检测到足够清晰的音符';}
       if(!score.length)throw new Error(source+'。请尝试更清晰、正对、无遮挡的乐谱图片。');
-      var melody=score.join(' '),lyrics=lyricLines.join(' ');
+      var melody=score.join(' ');
       var melodyInput=document.getElementById('melodyInput'),lyricsInput=document.getElementById('lyricsInput');
       if(!melodyInput||!lyricsInput)throw new Error('未找到拼音唱词输入框');
       melodyInput.value=melody;melodyInput.dispatchEvent(new Event('input',{bubbles:true}));
