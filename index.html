@@ -1009,7 +1009,7 @@ footer {
         </div>
         <div>
           <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v12</span></h1>
-          <p class="brand-subtitle">离线 Web Audio 共振峰歌声合成 · 中文拼音 / English ARPAbet 双语 · 自录人声变调嵌入</p>
+          <p class="brand-subtitle">离线 Web Audio 共振峰歌声合成 · 简繁中文 / English / 日本語 / 한국어 · 自录人声变调嵌入</p>
         </div>
       </div>
 
@@ -1130,6 +1130,8 @@ footer {
         <div class="lang-segmented" role="tablist" aria-label="切换演唱语言">
           <button id="langZhBtn" type="button" role="tab" aria-selected="true" data-lang="zh">中文拼音</button>
           <button id="langEnBtn" type="button" role="tab" aria-selected="false" data-lang="en">English 音素</button>
+          <button id="langJaBtn" type="button" role="tab" aria-selected="false" data-lang="ja">日本語</button>
+          <button id="langKoBtn" type="button" role="tab" aria-selected="false" data-lang="ko">한국어</button>
         </div>
         <span class="section-hint" id="langModeHint">中文声母 + 三共振峰元音过渡</span>
       </div>
@@ -1326,6 +1328,7 @@ footer {
   </main>
 
   <script src="vendor/pinyin-pro.js"></script>
+  <script src="vendor/pron.js"></script>
   <script src="./score-format.js"></script>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
@@ -2249,14 +2252,15 @@ footer {
             if (tok.length === 1 && singleLookup) {
               out.push({ display: singleLookup, py: singleLookup, hanzi: tok });
             } else if (tok.length > 1) {
-              for (const ch of tok) {
-                if (HANZI_TO_PY[ch]) {
-                  out.push({ display: HANZI_TO_PY[ch], py: HANZI_TO_PY[ch], hanzi: ch });
+              const arr = lookupHanziPinyinArray([...tok]);
+              [...tok].forEach((ch, ci) => {
+                if (arr[ci]) {
+                  out.push({ display: arr[ci], py: arr[ci], hanzi: ch });
                 } else {
                   unmapped.push(ch);
                   out.push({ display: 'a', py: 'a', hanzi: ch, unmapped: true });
                 }
-              }
+              });
             } else {
               unmapped.push(tok);
               out.push({ display: 'a', py: 'a', hanzi: tok, unmapped: true });
@@ -4507,6 +4511,8 @@ footer {
 
         const { tokens: lyTokens, unmapped: tokUnmapped } = isEn
           ? tokenizeEnglishLyrics(effectiveLyrics)
+          : state.lang === 'ja' && window.Pron ? window.Pron.jaTokens(effectiveLyrics)
+          : state.lang === 'ko' && window.Pron ? window.Pron.koTokens(effectiveLyrics)
           : tokenizeLyrics(effectiveLyrics);
         const unmapped = smartUnmapped.length ? smartUnmapped : tokUnmapped;
         const expanded = expandScoreElements(melodyRaw);
@@ -4762,21 +4768,25 @@ footer {
         stopPlayback();
         state.lang = lang;
         const isEn = lang === 'en';
-        document.getElementById('langZhBtn').setAttribute('aria-selected', isEn ? 'false' : 'true');
-        document.getElementById('langEnBtn').setAttribute('aria-selected', isEn ? 'true' : 'false');
-        document.getElementById('langModeHint').textContent = isEn
-          ? 'ARPAbet 音素 + 三共振峰双元音过渡'
-          : '中文声母 + 三共振峰元音过渡';
-        document.getElementById('lyricsLabelText').textContent = isEn
-          ? '唱词 (英文 / 连字符音节 / ARPAbet)'
-          : '唱词 (拼音 / 内置常用汉字)';
-        document.getElementById('lyricsInput').placeholder = isEn
-          ? '例如: twin-kle twin-kle lit-tle star -'
-          : '例如: hao yi duo mei li de mo li hua -';
-        const firstId = isEn ? 'twinkle' : 'gongxi';
-        state.currentSong = firstId;
+        [['langZhBtn','zh'],['langEnBtn','en'],['langJaBtn','ja'],['langKoBtn','ko']].forEach(([id,l])=>{
+          const el=document.getElementById(id); if(el) el.setAttribute('aria-selected', l===lang?'true':'false');
+        });
+        const hints={zh:'中文声母 + 三共振峰元音过渡',en:'ARPAbet 音素 + 三共振峰双元音过渡',ja:'日本語 仮名・漢字音読み → ローマ字',ko:'한국어 한글 → 로마자'};
+        document.getElementById('langModeHint').textContent = hints[lang]||hints.zh;
+        const labels={zh:'唱词 (简繁汉字 / 拼音)',en:'唱词 (英文 / 连字符音节 / ARPAbet)',ja:'唱词 (日本語 仮名・漢字)',ko:'唱词 (한국어 한글)'};
+        document.getElementById('lyricsLabelText').textContent = labels[lang]||labels.zh;
+        const ph={zh:'例如: hao yi duo mei li de mo li hua -',en:'例如: twin-kle twin-kle lit-tle star -',ja:'例如: さくら さくら',ko:'例如: 사랑해요'};
+        document.getElementById('lyricsInput').placeholder = ph[lang]||ph.zh;
         renderSongPills();
-        loadSong(firstId);
+        if (lang==='ja'||lang==='ko') {
+          document.getElementById('lyricsInput').value = lang==='ja' ? 'さくら さくら' : '사랑해요';
+          document.getElementById('melodyInput').value = lang==='ja' ? '3 3 5 5 6 -' : '5 3 2 3 -';
+          rebuildAlignment();
+        } else {
+          const firstId = isEn ? 'twinkle' : 'gongxi';
+          state.currentSong = firstId;
+          loadSong(firstId);
+        }
       }
 
       function loadSong(id) {
@@ -4856,6 +4866,8 @@ footer {
       });
       document.getElementById('langZhBtn').addEventListener('click', () => setLanguage('zh'));
       document.getElementById('langEnBtn').addEventListener('click', () => setLanguage('en'));
+      document.getElementById('langJaBtn').addEventListener('click', () => setLanguage('ja'));
+      document.getElementById('langKoBtn').addEventListener('click', () => setLanguage('ko'));
       function setSynthMode(mode) {
         if (state.synthMode === mode) return;
         state.synthMode = mode;
