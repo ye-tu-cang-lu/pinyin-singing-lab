@@ -5324,7 +5324,23 @@ footer {
       return chain.then(function(){return texts.join('\n');});
     });
   }
-  function parseOcrText(text){
+  // Reject OCR nonsense: staff symbols/clefs/noteheads read as hanzi (e.g. 一全一闪十攻于攻).
+  function plausibleLyricLine(line){
+    if(/演唱|词曲|记谱|作词|作曲|编曲|原唱|翻唱|曲谱源|本曲谱|演唱者/.test(line))return false;
+    var hanzi=line.match(/[\u4e00-\u9fff]/g)||[];
+    if(hanzi.length<4)return false;
+    var compact=line.replace(/\s/g,'');
+    if(hanzi.length<compact.length*.55)return false; // mostly symbols/digits/letters
+    var strokes=hanzi.filter(function(ch){return '一丨十丶丿乙'.indexOf(ch)>=0;}).length;
+    if(strokes>hanzi.length*.25)return false; // clef/staff-line misreads pile up 一/十
+    if(/[，。、；：,.]{2,}/.test(compact))return false;
+    var counts={},maxRep=0;
+    hanzi.forEach(function(ch){counts[ch]=(counts[ch]||0)+1;if(counts[ch]>maxRep)maxRep=counts[ch];});
+    if(maxRep>Math.max(3,hanzi.length*.4))return false;
+    return true;
+  }
+  function parseOcrText(text,opts){
+    var staffDetected=!!(opts&&opts.staff);
     var lines=String(text||'').replace(/[０-９]/g,function(ch){return String(ch.charCodeAt(0)-65296);}).split('\n').map(function(l){return l.trim();}).filter(Boolean);
     var digitLines=[],lyricLines=[];
     lines.forEach(function(line){
@@ -5335,11 +5351,12 @@ footer {
       if(isDigitLine){
         var toks=norm.match(/#?[0-7][',]*|[-—–|]/g)||[];
         digitLines.push(toks.map(function(t){return /[-—–]/.test(t)?'-':t;}).join(' '));
-      }else if(/[\u4e00-\u9fff]/.test(line)&&!/演唱|词曲|记谱|作词|作曲|编曲|原唱|翻唱|曲谱源|本曲谱|演唱者/.test(line)&&(line.match(/[\u4e00-\u9fff]/g)||[]).length>=4){
+      }else if(plausibleLyricLine(line)){
         lyricLines.push(line.replace(/[^\u4e00-\u9fff，。！？、\s]/g,'').trim());
       }
     });
-    return{digits:digitLines.join(' ').split(/\s+/).filter(Boolean),lyrics:lyricLines.join(' ')};
+    // Staff score: OCR hanzi are symbol misreads, never lyrics. Sing solfege instead.
+    return{digits:digitLines.join(' ').split(/\s+/).filter(Boolean),lyrics:staffDetected?'':lyricLines.join(' ')};
   }
   window.__parseScoreOcr=parseOcrText;
   input.addEventListener('change',function(){
@@ -5353,11 +5370,12 @@ footer {
       return recognizeText(canvases).then(function(text){return{text:text,staff:staff,staffSystems:staffSystems};})
         .catch(function(error){return{text:'',staff:staff,staffSystems:staffSystems,ocrFail:true,error:error};});
     }).then(function(result){
-      var parsed=parseOcrText(result.text),lyrics=parsed.lyrics;
-      var ocrDigits=parsed.digits,score=[],source='';
-      if(result.staffSystems>=1&&result.staff.length>=4&&ocrDigits.length<result.staff.length*1.2){score=result.staff.map(String);source='五线谱识别（高音谱号/C大调估算，不含调号与临时记号）';}
+      var staffDetected=result.staffSystems>=1&&result.staff.length>=4;
+      var parsed=parseOcrText(result.text,{staff:staffDetected}),lyrics=parsed.lyrics;
+      var ocrDigits=parsed.digits,score=[],source='',staffChosen=false;
+      if(staffDetected&&ocrDigits.length<result.staff.length*1.2){score=result.staff.map(String);staffChosen=true;source='五线谱识别（高音谱号/C大调估算，不含调号与临时记号）';}
       else if(ocrDigits.length>=4){score=ocrDigits;source='简谱文字识别';}
-      else if(result.staff.length>=4){score=result.staff.map(String);source='五线谱识别（高音谱号/C大调估算）';}
+      else if(result.staff.length>=4){score=result.staff.map(String);staffChosen=true;source='五线谱识别（高音谱号/C大调估算）';}
       else if(ocrDigits.length){score=ocrDigits;source='简谱文字识别（结果较少）';}
       else{source='未检测到足够清晰的音符';}
       if(!score.length)throw new Error(source+'。请尝试更清晰、正对、无遮挡的乐谱图片。');
@@ -5365,8 +5383,9 @@ footer {
       var melodyInput=document.getElementById('melodyInput'),lyricsInput=document.getElementById('lyricsInput');
       if(!melodyInput||!lyricsInput)throw new Error('未找到拼音唱词输入框');
       melodyInput.value=melody;melodyInput.dispatchEvent(new Event('input',{bubbles:true}));
-      if(lyrics){lyricsInput.value=lyrics;lyricsInput.dispatchEvent(new Event('input',{bubbles:true}));}
-      say('识别完成：'+source+'，共 '+score.length+' 个音符。'+(lyrics?'同时提取了歌词。':'未可靠提取歌词，请手动输入或粘贴拼音。')+' 请核对音符后播放。'+(result.ocrFail?'（OCR 库未加载成功，使用五线谱估算结果）':''));
+      if(staffChosen){lyrics='';lyricsInput.value='';lyricsInput.dispatchEvent(new Event('input',{bubbles:true}));}
+      else if(lyrics){lyricsInput.value=lyrics;lyricsInput.dispatchEvent(new Event('input',{bubbles:true}));}
+      say('识别完成：'+source+'，共 '+score.length+' 个音符。'+(lyrics?'同时提取了歌词。':(staffChosen?'五线谱不提取歌词（避免符号误读为汉字），无歌词按唱名演唱，可手动填歌词。':'未可靠提取歌词，请手动输入或粘贴拼音。'))+' 请核对音符后播放。'+(result.ocrFail?'（OCR 库未加载成功，使用五线谱估算结果）':''));
     }).catch(function(error){say('识别失败：'+(error&&error.message||error)+'。首次使用需联网加载识别组件。');});
   });
 })();
