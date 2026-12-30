@@ -4857,8 +4857,11 @@ footer {
       } catch (_) {}
       applyTheme(initialTheme);
 
+      state.currentSong = '';
+      document.getElementById('melodyInput').value = '';
+      document.getElementById('lyricsInput').value = '';
       renderSongPills();
-      loadSong('gongxi');
+      rebuildAlignment();
       drawVisualizer();
     })();
   </script>
