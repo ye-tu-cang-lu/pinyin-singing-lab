@@ -710,6 +710,11 @@
       color: var(--primary);
     }
 
+    .chip-meta{font-size:.62rem;line-height:1.1;color:var(--secondary);font-style:italic;min-height:11px}
+    .note-chip.is-active .chip-meta{color:var(--on-primary)}
+    .staff-preview{margin-top:10px;overflow-x:auto;border:1px solid var(--border);border-radius:12px;padding:6px 8px;background:var(--surface)}
+    .staff-preview:empty{display:none}
+    .staff-preview svg{display:block;min-width:100%}
     .chip-source-dot {
       width: 6px;
       height: 6px;
@@ -1274,6 +1279,7 @@ footer {
         <span class="section-hint" id="alignHint">逐音符同步高亮 · <code>0</code> 休止 · <code>-</code> 延音</span>
       </div>
       <div id="chipsStage" class="chips-stage" role="list"></div>
+      <div id="staffPreview" class="staff-preview" aria-label="五线谱预览"></div>
     </section>
 
     <!-- Custom Editor -->
@@ -1305,7 +1311,7 @@ footer {
               <span id="melodyCount">0</span>
             </span>
           </label>
-          <textarea id="melodyInput" spellcheck="false" placeholder="可直接粘贴两行对照谱：&#10;1 2 3 5 | 5 3 2 -&#10;走 过 了 许 | 多 风 和 雨"></textarea>
+          <textarea id="melodyInput" spellcheck="false" placeholder="1=G 3/4 BPM=120 mf |: 1^ 2* 3~ {2}5 - :|&#10;支持力度/奏法/装饰/连线/反复/三连音[3:1 2 3]/和弦1+3+5"></textarea>
         </div>
       </div>
 
@@ -2058,9 +2064,9 @@ footer {
         }
         // Normalize trailing '>' to high octave "'" and trailing '.' (without middot) to low octave ','
         s = s.replace(/>/g, "'");
-        const m = s.match(/^([#b]?)([1-7])([',.]*)$/);
+        const m = s.match(/^(##|bb|#|b|n|x|♮)?([1-7])([',.]*)$/);
         if (!m) return null;
-        const acc = m[1] === '#' ? 1 : m[1] === 'b' ? -1 : 0;
+        const acc = m[1] === '#' ? 1 : m[1] === '##' || m[1] === 'x' ? 2 : m[1] === 'b' ? -1 : m[1] === 'bb' ? -2 : 0;
         const deg = parseInt(m[2], 10);
         let octave = 0;
         for (const ch of m[3] || '') {
@@ -2070,7 +2076,7 @@ footer {
         return { midi: 60 + SCALE_SEMITONES[deg - 1] + acc + octave * 12, degree: deg };
       }
 
-      function parseJianpuToken(raw) {
+      function parseJianpuTokenBase(raw) {
         let t = String(raw || '').trim()
           .replace(/－/g, '-').replace(/–/g, '-').replace(/—/g, '-')
           .replace(/•/g, '·').replace(/‧/g, '·');
@@ -2109,6 +2115,110 @@ footer {
         if (!single) return { raw: String(raw).trim(), type: 'rest', midi: null, durationBeats: 1, invalid: true };
         return { raw: String(raw).trim(), type: 'note', midi: single.midi, degree: single.degree, durationBeats, isDotted };
       }
+
+      const DYNAMIC_VELOCITY={ppp:.22,pp:.34,p:.48,mp:.62,mf:.76,f:.9,ff:1,fff:1.12,sfz:1.18,fp:.55};
+      function parseJianpuToken(raw){
+        let t=String(raw||'').trim(); const meta={};
+        const dyn=t.match(/^(ppp|pp|mp|mf|fff|ff|sfz|fp|p|f)[:：](.+)$/i);
+        if(dyn){meta.dynamic=dyn[1].toLowerCase();meta.velocity=DYNAMIC_VELOCITY[meta.dynamic];t=dyn[2];}
+        const grace=t.match(/^\{([#b]?[1-7][',.]*)\}(.+)$/);
+        if(grace){const g=parseSingleNotePitch(grace[1]);if(g){meta.graceMidi=g.midi;meta.ornament='grace';}t=grace[2];}
+        if(t.startsWith('^')){meta.articulation='accent';t=t.slice(1);}
+        // suffix articulations/ornaments (before rhythm suffix handling in base)
+        let changed=true;
+        while(changed){changed=false;
+          if(/[*]$/.test(t)){meta.articulation='staccato';t=t.slice(0,-1);changed=true;}
+          else if(/[_]$/.test(t)){meta.articulation='tenuto';t=t.slice(0,-1);changed=true;}
+          else if(/[@𝄐]$/.test(t)){meta.fermata=true;t=t.slice(0,-1);changed=true;}
+          else if(/[~∽]$/.test(t)){meta.ornament='trill';t=t.slice(0,-1);changed=true;}
+          else if(/(?:mord|𝆝)$/i.test(t)){meta.ornament='mordent';t=t.replace(/(?:mord|𝆝)$/i,'');changed=true;}
+          else if(/(?:turn|𝆗)$/i.test(t)){meta.ornament='turn';t=t.replace(/(?:turn|𝆗)$/i,'');changed=true;}
+          else if(/\^$/.test(t)){meta.articulation='accent';t=t.slice(0,-1);changed=true;}
+        }
+        // tie 1=1 / 1=1=1 (same pitch merged) and chord 1+3+5
+        if(t.includes('=')&&/^[#b]?[1-7][',.]*(=[#b]?[1-7][',.]*)+([\/·-]*)$/.test(t)){
+          const parts=t.split('=');const first=parseJianpuTokenBase(parts[0]);
+          let dur=first.durationBeats||1;
+          for(let i=1;i<parts.length;i++){const q=parseJianpuTokenBase(parts[i]);dur+=q.durationBeats||1;}
+          return Object.assign({},first,meta,{raw:String(raw).trim(),durationBeats:dur,tie:true});
+        }
+        if(t.includes('+')){
+          const parts=t.split('+');const first=parseJianpuTokenBase(parts[0]);
+          const chordMidis=parts.slice(1).map(x=>{const q=parseSingleNotePitch(x.replace(/[\/·-]*$/,''));return q?q.midi:null;}).filter(x=>x!==null);
+          if(first.type==='note'&&chordMidis.length)return Object.assign({},first,meta,{raw:String(raw).trim(),chordMidis});
+        }
+        const out=parseJianpuTokenBase(t);
+        return Object.assign({},out,meta,{raw:String(raw).trim(),durationBeats:(out.durationBeats||1)*(meta.fermata?1.8:1)});
+      }
+      // Expand score elements: directives, dynamics, hairpins, repeats/voltas, D.S./D.C., tuplets, breath, tempo words, swing
+      function expandScoreElements(melodyRaw){
+        const rawTokens=String(melodyRaw||'').replace(/\|:/g,' |: ').replace(/:\|/g,' :| ').replace(/([^\s])\|([^\s])/g,'$1 | $2').trim().split(/\s+/).filter(Boolean);
+        const meta={keyLabel:null,keyTranspose:null,timeSig:'4/4',beatsPerBar:4,tempo:null,clef:'treble',swing:false,elements:[]};
+        // normalize volta: |1 A :| |2 B  ->  |1 A |2 B :|
+        for(let i=0;i+1<rawTokens.length;i++){if(rawTokens[i]===':|'&&/^\|2\.?$/.test(rawTokens[i+1])){let j=i+2;while(j<rawTokens.length&&rawTokens[j]!=='|'&&rawTokens[j]!==':|')j++;const seg=rawTokens.splice(i+1,j-(i+1));rawTokens.splice(i,0,...seg);break;}}
+        let items=[]; // {tok,src} src=base note index for lyric mapping
+        let src=0, velocity=.76, dynamic='mf', hairpin=null, tempoMode=null, tempoStep=0, clefOctave=0;
+        let repeatStart=0, volta1Start=-1, volta2Start=-1, segnoIdx=-1, fineIdx=-1, codaIdx=-1;
+        const keyMap={C:0,'C#':1,Db:1,D:2,Eb:3,E:4,F:5,'F#':6,Gb:6,G:7,Ab:8,A:9,Bb:10,B:11};
+        let tuplet=null;
+        for(const tok0 of rawTokens){
+          let tok=tok0;
+          const low=tok.toLowerCase();
+          if(tok==='|'||tok==='||')continue;
+          if(tok==='|:'){repeatStart=items.length;meta.elements.push('repeat-start');continue;}
+          if(tok===':|'){ // expand segment once, handling voltas
+            const seg=items.slice(repeatStart);
+            let firstPass=seg, secondPass=seg;
+            const v1=seg.findIndex(x=>x.volta===1), v2=seg.findIndex(x=>x.volta===2);
+            if(v1>=0&&v2>v1){firstPass=seg.slice(0,v2);secondPass=seg.slice(0,v1).concat(seg.slice(v2));}
+            items=items.slice(0,repeatStart).concat(firstPass,secondPass.map(x=>Object.assign({},x,{repeated:true})));
+            meta.elements.push('repeat');continue;}
+          if(/^\|[12]\.?$/.test(tok)){const v=parseInt(tok.replace(/\D/g,''),10);items.push({tok:'__volta'+v,src:-1,volta:v});continue;}
+          if(low==='segno'||tok==='𝄋'){segnoIdx=items.length;meta.elements.push('segno');continue;}
+          if(low==='fine'){fineIdx=items.length;meta.elements.push('fine');continue;}
+          if(low==='coda'||tok==='𝄌'){codaIdx=items.length;meta.elements.push('coda');continue;}
+          if(low==='d.c.'||low==='dc'||low==='d.s.'||low==='ds'){
+            const from=low.includes('s')&&segnoIdx>=0?segnoIdx:0;
+            const to=fineIdx>from?fineIdx:items.length;
+            items=items.concat(items.slice(from,to).map(x=>Object.assign({},x,{repeated:true})));
+            if(codaIdx>=0&&codaIdx<items.length){/* coda already in stream */}
+            meta.elements.push(low);continue;}
+          const keyM=tok.match(/^1\s*=\s*([A-G](?:#|b)?)$/)||tok.match(/^key[:=]([A-G](?:#|b)?)$/i);
+          if(keyM){meta.keyLabel='1='+keyM[1];meta.keyTranspose=keyMap[keyM[1]]??0;meta.elements.push(meta.keyLabel);continue;}
+          const timeM=tok.match(/^([2-9]|1[0-2])\/([248])$/)||tok.match(/^time[:=](\d+)\/(\d+)$/i);
+          if(timeM){meta.timeSig=timeM[1]+'/'+timeM[2];meta.beatsPerBar=parseInt(timeM[1],10)*(4/parseInt(timeM[2],10));meta.elements.push(meta.timeSig);continue;}
+          const tempoM=tok.match(/^(?:bpm|tempo|♩)[:=](\d{2,3})$/i);
+          if(tempoM){meta.tempo=Math.max(20,Math.min(300,parseInt(tempoM[1],10)));meta.elements.push('BPM='+meta.tempo);continue;}
+          if(low==='treble'||low==='bass'){meta.clef=low;clefOctave=low==='bass'?-12:0;meta.elements.push(low);continue;}
+          if(low==='swing'){meta.swing=true;meta.elements.push('swing');continue;}
+          if(low==='rit.'||low==='rit'||low==='rall.'){tempoMode='rit';tempoStep=0;meta.elements.push('rit.');continue;}
+          if(low==='accel.'||low==='accel'){tempoMode='accel';tempoStep=0;meta.elements.push('accel.');continue;}
+          if(low==='atempo'||low==='a-tempo'){tempoMode=null;meta.elements.push('a tempo');continue;}
+          if(DYNAMIC_VELOCITY[low]!==undefined){dynamic=low;velocity=DYNAMIC_VELOCITY[low];hairpin=null;meta.elements.push(low);continue;}
+          if(tok==='<'||low==='cresc.'||low==='cresc'){hairpin={dir:1,from:velocity,to:Math.min(1.12,velocity+.35),left:8};meta.elements.push('<');continue;}
+          if(tok==='>'||low==='dim.'||low==='decresc.'){hairpin={dir:-1,from:velocity,to:Math.max(.25,velocity-.35),left:8};meta.elements.push('>');continue;}
+          if(tok==='('||tok===')'){meta.elements.push(tok==='('?'slur-start':'slur-end');if(items.length)items[items.length-1].slurMark=tok;continue;}
+          if(tok==='v'||tok==='∨'){items.push({tok:'0',src:-1,breath:true,durScale:.25});continue;}
+          if(tok==='//'){items.push({tok:'0',src:-1,breath:true,durScale:.5});continue;}
+          const tupM=tok.match(/^\[(\d+):(.+)$/);
+          if(tupM){tuplet={n:parseInt(tupM[1],10),left:parseInt(tupM[1],10)};tok=tupM[2];}
+          let endsTuplet=false;
+          if(tuplet&&tok.endsWith(']')){tok=tok.slice(0,-1);endsTuplet=true;}
+          const jp=parseJianpuToken(tok);
+          if(jp.dynamic){dynamic=jp.dynamic;velocity=jp.velocity;}
+          let v=velocity;
+          if(hairpin&&jp.type==='note'){const done=8-hairpin.left;v=hairpin.from+(hairpin.to-hairpin.from)*Math.min(1,(done+1)/8);hairpin.left--;if(hairpin.left<=0){velocity=hairpin.to;hairpin=null;}}
+          let durScale=1;
+          if(tuplet){durScale=(tuplet.n-1)/tuplet.n;tuplet.left--;if(endsTuplet||tuplet.left<=0)tuplet=null;}
+          if(tempoMode&&jp.type==='note'){tempoStep++;const f=Math.min(1,tempoStep/4);durScale*=tempoMode==='rit'?1+.4*f:1-.25*f;if(tempoStep>=4)tempoMode=null;}
+          items.push({tok,src:src++,jp,velocity:jp.velocity!==undefined?jp.velocity:v,dynamic:jp.dynamic||dynamic,durScale,clefOctave});
+        }
+        items=items.filter(x=>!x.tok.startsWith('__volta'));
+        if(meta.swing){for(let i=0;i+1<items.length;i++){const a=items[i].jp,b=items[i+1].jp;if(a&&b&&a.durationBeats===.5&&b.durationBeats===.5){items[i].durScale*=(4/3);items[i+1].durScale*=(2/3);i++;}}}
+        const jpTokens=items.map(x=>{const jp=x.jp||parseJianpuToken(x.tok);return Object.assign({},jp,{velocity:x.velocity,dynamic:x.dynamic,breath:!!x.breath,repeated:!!x.repeated,slurMark:x.slurMark||null,durationBeats:(jp.durationBeats||1)*(x.durScale||1),midi:jp.midi===null||jp.midi===undefined?null:jp.midi+(x.clefOctave||0),chordMidis:jp.chordMidis?jp.chordMidis.map(m=>m+(x.clefOctave||0)):undefined,graceMidi:jp.graceMidi!==undefined?jp.graceMidi+(x.clefOctave||0):undefined,sourceIndex:x.src});});
+        return {jpTokens,baseCount:src,meta};
+      }
+
       function midiToFreq(midi) {
         return 440 * Math.pow(2, (midi - 69) / 12);
       }
@@ -2192,6 +2302,8 @@ footer {
         activeIndex: -1,
         customHanziOverlay: null,
         lastAutoKeySig: null,
+        scoreMeta: null,
+        lastDirectiveKey: null,
         isRecording: false,
         mediaRecorder: null,
         recordedChunks: [],
@@ -2508,7 +2620,8 @@ footer {
           prevMidi = shiftedMidi;
 
           const startSample = Math.floor((startPadSec + u.startBeat * beatSec) * sr);
-          const durSec = Math.max(0.08, u.durationBeats * beatSec);
+          const fullDurSec = Math.max(0.08, u.durationBeats * beatSec);
+          const durSec = u.articulation==='staccato' ? Math.max(0.07, fullDurSec*0.45) : fullDurSec;
           const nSamples = Math.min(totalSamples - startSample, Math.ceil(durSec * sr));
           if (nSamples <= 0) continue;
 
@@ -2606,7 +2719,7 @@ footer {
               const u1 = Math.max(0, (durSec - tSec) / Math.max(0.005, releaseSec));
               ampEnv = endFloor + (1.0 - endFloor) * (0.5 - 0.5 * Math.cos(Math.PI * u1));
             }
-            ampEnv *= phraseArc;
+            ampEnv *= phraseArc * (u.velocity!==undefined?u.velocity:0.76) / 0.76 * (u.articulation==='accent'?1.25:1);
 
             const consEnv = consProto && tSec < consDurSec ? (1.0 - tSec / consDurSec) : 0.0;
             const voicing = (consProto && tSec < consDurSec * 0.55)
@@ -2617,6 +2730,10 @@ footer {
             const gU = Math.min(1, tSec / Math.max(0.015, glideDur));
             const gSmooth = 0.5 - 0.5 * Math.cos(Math.PI * gU);
             let baseF0 = glideF0 + (targetF0 - glideF0) * gSmooth;
+            if(u.graceMidi!==null&&u.graceMidi!==undefined&&tNorm<0.16)baseF0=midiToFreq(u.graceMidi+transpose);
+            else if(u.ornament==='trill')baseF0*=Math.pow(2,(Math.sin(2*Math.PI*9*tSec)>0?2:0)/12);
+            else if(u.ornament==='mordent'&&tNorm<0.35)baseF0*=Math.pow(2,([0,2,0][Math.min(2,Math.floor(tNorm/0.12))])/12);
+            else if(u.ornament==='turn'&&tNorm<0.45)baseF0*=Math.pow(2,([2,0,-1,0][Math.min(3,Math.floor(tNorm/0.12))])/12);
             if (u.slurToMidi !== null && u.slurToMidi !== undefined) {
               const slurF0 = midiToFreq(u.slurToMidi + transpose);
               const sU = Math.max(0, Math.min(1, (tNorm - 0.42) / 0.18));
@@ -2656,7 +2773,8 @@ footer {
                 }
               }
 
-              const sample = (harmSum * 0.14 * voicing + noiseSum * 0.42) * ampEnv;
+              let chordSum=0; if(u.chordMidis)for(const cm of u.chordMidis)chordSum+=Math.sin(phase*Math.pow(2,(cm-u.midi)/12))*0.35;
+              const sample = ((harmSum+chordSum) * 0.14 * voicing + noiseSum * 0.42) * ampEnv;
               pcm[startSample + s] += Number.isFinite(sample) ? sample : 0;
             }
           }
@@ -2666,12 +2784,13 @@ footer {
           const songBank = isEn ? EN_DEMO_SONGS : DEMO_SONGS;
           const song = songBank[state.currentSong];
           const chordDegs = (song && song.chords) ? song.chords : [0, 4, 3, 0];
-          const totalBars = Math.ceil(totalBeats / 4);
+          const beatsPerBar=(state.scoreMeta&&state.scoreMeta.beatsPerBar)||4;
+          const totalBars = Math.ceil(totalBeats / beatsPerBar);
           for (let bar = 0; bar < totalBars; bar++) {
             const deg = chordDegs[bar % chordDegs.length];
             const rootMidi = 48 + SCALE_SEMITONES[deg % 7] + transpose;
-            const cStart = Math.floor((startPadSec + bar * 4 * beatSec) * sr);
-            const cLen = Math.min(totalSamples - cStart, Math.floor(3.85 * beatSec * sr));
+            const cStart = Math.floor((startPadSec + bar * beatsPerBar * beatSec) * sr);
+            const cLen = Math.min(totalSamples - cStart, Math.floor(Math.max(.5,beatsPerBar-.15) * beatSec * sr));
             const freqs = [0, 4, 7].map((sm) => midiToFreq(rootMidi + sm));
             for (let s = 0; s < cLen; s++) {
               const t = s / sr;
@@ -4390,7 +4509,20 @@ footer {
           ? tokenizeEnglishLyrics(effectiveLyrics)
           : tokenizeLyrics(effectiveLyrics);
         const unmapped = smartUnmapped.length ? smartUnmapped : tokUnmapped;
-        const jpTokens = melodyRaw.replace(/\|/g, ' ').trim().split(/\s+/).filter(Boolean).map(parseJianpuToken);
+        const expanded = expandScoreElements(melodyRaw);
+        const jpTokens = expanded.jpTokens;
+        state.scoreMeta = expanded.meta;
+        if (expanded.meta.keyTranspose !== null && expanded.meta.keyLabel !== state.lastDirectiveKey) {
+          state.lastDirectiveKey = expanded.meta.keyLabel;
+          state.transpose = expanded.meta.keyTranspose;
+          const ts2=document.getElementById('transposeSlider'), tv2=document.getElementById('transposeVal');
+          if(ts2)ts2.value=String(state.transpose); if(tv2)tv2.textContent=state.transpose>0?'+'+state.transpose:String(state.transpose);
+        }
+        if (expanded.meta.tempo && expanded.meta.tempo !== state.bpm) {
+          state.bpm = expanded.meta.tempo;
+          const bs=document.getElementById('bpmSlider'), bv=document.getElementById('bpmVal');
+          if(bs)bs.value=String(state.bpm); if(bv)bv.textContent=String(state.bpm);
+        }
 
         document.getElementById('lyricsCount').textContent = `${lyricsRaw.trim() ? lyTokens.length : 0} ${isEn ? '音节' : '词'}`;
         document.getElementById('melodyCount').textContent = `${jpTokens.length} 音`;
@@ -4409,7 +4541,7 @@ footer {
 
         for (let i = 0; i < len; i++) {
           const jp = jpTokens[i];
-          const ly = lyTokens[i] || (!lyricsRaw.trim() ? { display: 'la', py: 'la', hanzi: '', arpa: isEn ? parseEnglishPhonemes('la') : null } : { display: 'a', py: 'a', hanzi: '', arpa: isEn ? parseEnglishPhonemes('a') : null });
+          const ly = ((lyTokens.length===expanded.baseCount && jp.sourceIndex>=0) ? lyTokens[jp.sourceIndex] : lyTokens[i]) || (!lyricsRaw.trim() ? { display: 'la', py: 'la', hanzi: '', arpa: isEn ? parseEnglishPhonemes('la') : null } : { display: 'a', py: 'a', hanzi: '', arpa: isEn ? parseEnglishPhonemes('a') : null });
           const hanziLabel = demoHanziTokens ? (demoHanziTokens[i] || '') : ly.hanzi;
 
           if (jp.type === 'hold' && activeUnit && activeUnit.type === 'note') {
@@ -4444,6 +4576,10 @@ footer {
               startBeat: beatCursor,
               durationBeats: jp.durationBeats || 1,
               slurToMidi: jp.slurToMidi !== undefined ? jp.slurToMidi : null,
+              velocity: jp.velocity, dynamic: jp.dynamic, articulation: jp.articulation||null,
+              ornament: jp.ornament||null, graceMidi: jp.graceMidi!==undefined?jp.graceMidi:null,
+              chordMidis: jp.chordMidis||null, tie: !!jp.tie, fermata: !!jp.fermata,
+              breath: !!jp.breath, repeated: !!jp.repeated, degree: jp.degree,
               parsedPy,
               arpa
             };
@@ -4457,7 +4593,7 @@ footer {
         const noteCount = units.filter((u) => u.type === 'note').length;
         const keyNames = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
         const keyIdx = ((state.transpose % 12) + 12) % 12;
-        document.getElementById('songSummary').textContent = `${noteCount} 个唱音 · 1=${keyNames[keyIdx]}`;
+        document.getElementById('songSummary').textContent = `${noteCount} 个唱音 · 1=${keyNames[keyIdx]}${state.scoreMeta?` · ${state.scoreMeta.timeSig} · BPM ${state.bpm}`:''}`;
 
         const notice = document.getElementById('parserNotice');
         if (!isEn && unmapped.length > 0) {
@@ -4475,7 +4611,7 @@ footer {
           (notice.lastElementChild||notice).textContent = `已自动识别 ${smartInfo.pairedLines} 组两行对照谱：${smartInfo.sungCount} 个唱音 / ${smartInfo.totalBeats} 拍${kNote}，直接点击「播放唱词」即可开唱！`;
         } else {
           notice.className = 'parser-notice';
-          (notice.lastElementChild||notice).innerHTML = '直接把两行对照谱（简谱行 + 歌词行，支持 <code>|</code> 与 <code>-</code>）粘进简谱框就能直接唱；未收录汉字请改用空格分隔拼音。';
+          (notice.lastElementChild||notice).innerHTML = '支持 <code>1=G 3/4 BPM=120 mf |: 1^ 2* 3~ {2}5 :|</code>：力度/重音^/跳音*/保持_/延音@/颤音~/倚音{}/连音= /三连音[3:1 2 3]/和弦1+3+5/渐强&lt;渐弱&gt;/rit./swing；五线谱识别按高音谱号估算，复杂谱请核对。';
         }
 
         const expWavBtn = document.getElementById('exportWavBtn');
@@ -4510,6 +4646,7 @@ footer {
             <span class="chip-py">${escapeHtml(u.display)}</span>
             ${subLine}
             <span class="chip-jianpu">${escapeHtml(u.jianpu)}</span>
+            <span class="chip-meta">${escapeHtml([u.dynamic,u.articulation==='accent'?'^':u.articulation==='staccato'?'*':u.articulation==='tenuto'?'_':'',u.ornament==='trill'?'tr':u.ornament||'',u.fermata?'𝄐':'',u.tie?'tie':'',u.repeated?'↺':''].filter(Boolean).join(' '))}</span>
           `;
 
           if (u.type === 'note') {
@@ -4527,6 +4664,48 @@ footer {
           }
           stage.appendChild(el);
         }
+        renderStaffPreview();
+      }
+
+
+      function renderStaffPreview(){
+        const host=document.getElementById('staffPreview'); if(!host)return;
+        const units=state.parsedUnits.filter(u=>u.type!=='hold');
+        if(!units.length){host.innerHTML='';return;}
+        const beatsPerBar=(state.scoreMeta&&state.scoreMeta.beatsPerBar)||4;
+        const stepX=34,W=Math.max(320,70+units.length*stepX),H=118,top=34,gap=9;
+        // diatonic position: midi -> staff steps (approx, sharps on same line)
+        const dia=[0,0,1,1,2,3,3,4,4,5,5,6];
+        const pos=m=>{const oct=Math.floor(m/12)-1;return oct*7+dia[((m%12)+12)%12];};
+        const ref=pos(64); // E4 bottom line
+        let out=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="staff preview">`;
+        out+=`<text x="8" y="${top+gap*4}" font-size="34" fill="currentColor">𝄞</text>`;
+        if(state.scoreMeta)out+=`<text x="42" y="18" font-size="11" fill="currentColor">${escapeHtml(state.scoreMeta.keyLabel||'')} ${escapeHtml(state.scoreMeta.timeSig)} ♩=${state.bpm}</text>`;
+        for(let l=0;l<5;l++)out+=`<line x1="40" x2="${W-8}" y1="${top+l*gap}" y2="${top+l*gap}" stroke="currentColor" stroke-opacity=".45"/>`;
+        let beat=0;
+        units.forEach((u,i)=>{
+          const x=62+i*stepX;
+          if(i>0&&Math.abs(beat/beatsPerBar-Math.round(beat/beatsPerBar))<1e-6)out+=`<line x1="${x-14}" x2="${x-14}" y1="${top}" y2="${top+gap*4}" stroke="currentColor" stroke-opacity=".6"/>`;
+          beat+=u.durationBeats||1;
+          if(u.type==='rest'){out+=`<text x="${x-5}" y="${top+gap*2.6}" font-size="18" fill="currentColor">𝄽</text>`;return;}
+          if(u.midi===null||u.midi===undefined)return;
+          const y=top+gap*4-(pos(u.midi+state.transpose)-ref)*(gap/2);
+          const hollow=(u.durationBeats||1)>=2;
+          const notes=[u.midi].concat(u.chordMidis||[]);
+          notes.forEach(m=>{const yy=top+gap*4-(pos(m+state.transpose)-ref)*(gap/2);
+            out+=`<ellipse cx="${x}" cy="${yy}" rx="6" ry="4.2" transform="rotate(-18 ${x} ${yy})" fill="${hollow?'none':'currentColor'}" stroke="currentColor"/>`;});
+          const up=y>=top+gap*2;
+          out+=`<line x1="${x+(up?5.5:-5.5)}" x2="${x+(up?5.5:-5.5)}" y1="${y}" y2="${y+(up?-30:30)}" stroke="currentColor"/>`;
+          if((u.durationBeats||1)<=.5)out+=`<path d="M${x+(up?5.5:-5.5)} ${y+(up?-30:30)} q10 4 7 14" fill="none" stroke="currentColor"/>`;
+          if(u.dynamic)out+=`<text x="${x-7}" y="${H-8}" font-size="11" font-style="italic" fill="currentColor">${escapeHtml(u.dynamic)}</text>`;
+          const art=u.articulation==='accent'?'>':u.articulation==='staccato'?'•':u.articulation==='tenuto'?'—':'';
+          if(art)out+=`<text x="${x-4}" y="${Math.min(y-12,top-6)}" font-size="13" fill="currentColor">${art}</text>`;
+          if(u.ornament)out+=`<text x="${x-6}" y="${top-8}" font-size="10" font-style="italic" fill="currentColor">${u.ornament==='trill'?'tr':u.ornament}</text>`;
+          if(u.fermata)out+=`<text x="${x-6}" y="${top-16}" font-size="14" fill="currentColor">𝄐</text>`;
+          if(u.tie&&i+1<units.length)out+=`<path d="M${x+6} ${y-8} Q${x+stepX/2} ${y-18} ${x+stepX-6} ${y-8}" fill="none" stroke="currentColor"/>`;
+          if(u.graceMidi!==null&&u.graceMidi!==undefined){const gy=top+gap*4-(pos(u.graceMidi+state.transpose)-ref)*(gap/2);out+=`<ellipse cx="${x-13}" cy="${gy}" rx="4" ry="2.8" fill="currentColor"/><path d="M${x-9} ${gy} L${x-5} ${y}" stroke="currentColor"/>`;}
+        });
+        out+='</svg>';host.innerHTML=out;
       }
 
       function setActiveChip(index) {
@@ -4763,7 +4942,7 @@ footer {
         const score = window.NovskyScoreFormat.create({
           title: getExportBaseName(),
           bpm: state.bpm,
-          meter: '4/4',
+          meter: (state.scoreMeta&&state.scoreMeta.timeSig)||'4/4',
           lyrics: units.map((u) => u.type === 'rest' ? '0' : (u.type === 'hold' ? '-' : (u.hanzi || u.py || u.display || ''))),
           source: { app: 'pinyin-singing-lab', format: 'aligned-lyrics-and-jianpu' },
           notes: units.map((u, index) => ({
@@ -4773,7 +4952,7 @@ footer {
             slurToMidi: u.slurToMidi == null ? null : u.slurToMidi,
             durationBeats: u.durationBeats || 1,
             lyricIndex: index,
-            sourceToken: u.jianpu || ''
+            sourceToken: u.jianpu || '', velocity: u.velocity, dynamic: u.dynamic, articulation: u.articulation, ornament: u.ornament, chordMidis: u.chordMidis, tie: u.tie, fermata: u.fermata
           }))
         });
         const blob = new Blob([window.NovskyScoreFormat.serialize(score)], { type: 'application/json;charset=utf-8' });
