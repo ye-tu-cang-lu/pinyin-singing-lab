@@ -5223,11 +5223,24 @@ footer {
       if(valid){systems.push({top:lines[a].y,bottom:lines[a+4].y,spacing:spacing});a+=4;}
     }
     if(!systems.length)return{notes:[],systems:0};
-    // Piano grand staff: treble+bass pairs sit close together; keep treble (melody) only.
+    // Piano grand staff: keep treble (melody) only. Pair gaps vary (lyrics between
+    // staves can make them ~11 spacings), so identify staves by clef: the treble
+    // clef tail hangs well below the bottom line, the bass clef stays inside.
     var treble=[];
-    for(var s2=0;s2<systems.length;s2++){
-      treble.push(systems[s2]);
-      if(s2+1<systems.length&&systems[s2+1].top-systems[s2].bottom<systems[s2].spacing*3.6)s2++;
+    var clefTail=systems.map(function(sys){
+      var sp=sys.spacing,ly=Math.round(sys.top),left=width;
+      for(var cx=0;cx<width;cx++)if(dark[ly*width+cx]){left=cx;break;}
+      var n=0,y0=Math.round(sys.bottom+sp*.35),y1=Math.min(height,Math.round(sys.bottom+sp*3.8));
+      for(var yy=y0;yy<y1;yy++)for(var xx=left;xx<Math.min(width,left+Math.round(sp*6));xx++)n+=dark[yy*width+xx];
+      return n>sp*sp*.9;
+    });
+    if(clefTail.indexOf(true)>=0&&clefTail.indexOf(false)>=0){
+      systems.forEach(function(sys,i){if(clefTail[i])treble.push(sys);});
+    }else{
+      for(var s2=0;s2<systems.length;s2++){
+        treble.push(systems[s2]);
+        if(s2+1<systems.length&&systems[s2+1].top-systems[s2].bottom<systems[s2].spacing*3.6)s2++;
+      }
     }
     // Integral image for notehead density scan (filled heads are dense ellipses;
     // hollow heads are rings). Pitch is snapped to the staff-step grid.
@@ -5248,7 +5261,7 @@ footer {
           if(r<.40)continue;
           var ring=(rect(y0,y0+3,x0,x0+ww)+rect(y1-3,y1,x0,x0+ww))/(6*ww);
           var center=rect(y0+4,y1-4,x0+5,x0+ww-5)/Math.max(1,(hh-8)*(ww-10));
-          var filled=r>=.62, hollow=!filled&&ring>.35&&center>.08&&center<.62;
+          var filled=r>=.70, hollow=!filled&&ring>.35&&center>.08&&center<.62;
           if(hollow){var cols=0;for(var rx=Math.max(0,x0-Math.round(ww*.7));rx<Math.min(width,x0+Math.round(ww*1.7));rx++){if(rect(y0,y1,rx,rx+1)>hh*.3)cols++;}if(cols>sp*1.75)hollow=false;var q=Math.max(2,Math.round(hh*.25));if(rect(y0+3,y0+q+2,x0,x0+ww)<q*ww*.1||rect(y1-q-2,y1-3,x0,x0+ww)<q*ww*.1)hollow=false;}
           if(filled||hollow)cands.push({score:r,x:x0+ww/2,y:cy,step:step,hollow:hollow});
         }
@@ -5256,7 +5269,7 @@ footer {
       cands.sort(function(p,q){return q.score-p.score;});
       var kept=[];
       cands.forEach(function(c){
-        if(kept.some(function(o){return Math.abs(o.x-c.x)<sp*.95&&Math.abs(o.y-c.y)<sp*1.2;}))return;
+        if(kept.some(function(o){return Math.abs(o.x-c.x)<sp*1.5&&Math.abs(o.y-c.y)<sp*1.2;}))return;
         kept.push(c);
       });
       kept.sort(function(p,q){return p.x-q.x;});
