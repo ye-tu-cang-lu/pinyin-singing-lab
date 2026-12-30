@@ -5190,7 +5190,7 @@ footer {
       var image=new Image(),url=URL.createObjectURL(file);
       image.onload=function(){
         var scale=image.width<1600?Math.min(2.5,1600/image.width):Math.min(1,2400/image.width),canvas=document.createElement('canvas');
-        canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);
+        canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);canvas.__origW=image.width;
         canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
         URL.revokeObjectURL(url);resolve([canvas]);
       };
@@ -5201,17 +5201,15 @@ footer {
   // 五线谱识别（高音谱号、C大调估算）：谱线检测→去谱线→连通域→音符头行宽剖面→简谱（含八度）。
   // 局限：不识别调号/临时记号/低音谱号/连音线，时值仅空心音符头估为延音；结果须人工核对。
   function staffNotesFromGray(gray,width,height){
-    // Otsu 自适应阈值，适应拍照光照
     var hist=new Int32Array(256),i,x,y;
     for(i=0;i<gray.length;i++)hist[gray[i]]++;
     var sum=0;for(i=0;i<256;i++)sum+=i*hist[i];
     var sumB=0,wB=0,maxVar=-1,threshold=160;
     for(i=0;i<256;i++){wB+=hist[i];if(!wB)continue;var wF=gray.length-wB;if(!wF)break;sumB+=i*hist[i];
       var mB=sumB/wB,mF=(sum-sumB)/wF,v=wB*wF*(mB-mF)*(mB-mF);if(v>maxVar){maxVar=v;threshold=i;}}
-    threshold=Math.max(70,Math.min(210,threshold));
+    threshold=Math.max(150,Math.min(215,threshold));
     var dark=new Uint8Array(width*height),rowCount=new Int32Array(height);
     for(y=0;y<height;y++)for(x=0;x<width;x++)if(gray[y*width+x]<threshold){dark[y*width+x]=1;rowCount[y]++;}
-    // 谱线行：横贯画面
     var lines=[],start=-1;
     for(y=0;y<=height;y++){
       var isLine=y<height&&rowCount[y]>width*.32;
@@ -5222,77 +5220,56 @@ footer {
     for(var a=0;a+4<lines.length;a++){
       var spacing=(lines[a+4].y-lines[a].y)/4;if(spacing<7||spacing>70)continue;
       var valid=true;for(var k=0;k<4;k++)if(Math.abs((lines[a+k+1].y-lines[a+k].y)-spacing)>Math.max(2,spacing*.3))valid=false;
-      if(valid){systems.push({top:lines[a].y,bottom:lines[a+4].y,spacing:spacing,thick:lines[a].thick});a+=4;}
+      if(valid){systems.push({top:lines[a].y,bottom:lines[a+4].y,spacing:spacing});a+=4;}
     }
     if(!systems.length)return{notes:[],systems:0};
-    // 去谱线：谱线行像素若纵向连通厚度明显大于线宽（音符头/符干穿过）则保留
-    var lineRow=new Uint8Array(height);
-    systems.forEach(function(sys){for(var k=0;k<5;k++){var ly=Math.round(sys.top+k*sys.spacing);
-      for(var r=Math.max(0,ly-1);r<=Math.min(height-1,ly+1);r++)lineRow[r]=1;}});
-    var clean=new Uint8Array(dark);
-    for(y=0;y<height;y++)if(lineRow[y])for(x=0;x<width;x++){
-      if(!dark[y*width+x])continue;
-      var up=0,down=0;while(y-up-1>=0&&dark[(y-up-1)*width+x]&&up<40)up++;
-      while(y+down+1<height&&dark[(y+down+1)*width+x]&&down<40)down++;
-      if(up+down+1<=Math.max(4,systems[0].spacing*.55))clean[y*width+x]=0;
+    // Piano grand staff: treble+bass pairs sit close together; keep treble (melody) only.
+    var treble=[];
+    for(var s2=0;s2<systems.length;s2++){
+      treble.push(systems[s2]);
+      if(s2+1<systems.length&&systems[s2+1].top-systems[s2].bottom<systems[s2].spacing*3.6)s2++;
     }
-    var seen=new Uint8Array(width*height),notes=[];
-    systems.forEach(function(sys){
-      var sp=sys.spacing,minY=Math.max(0,Math.round(sys.top-sp*3)),maxY=Math.min(height-1,Math.round(sys.bottom+sp*3));
-      // 谱线左右范围（跳过谱号/调号区）
-      var left=width,right=0,ly=Math.round(sys.top);
+    // Integral image for notehead density scan (filled heads are dense ellipses;
+    // hollow heads are rings). Pitch is snapped to the staff-step grid.
+    var ii=new Float64Array((width+1)*(height+1));
+    for(y=0;y<height;y++){var rowSum=0;for(x=0;x<width;x++){rowSum+=dark[y*width+x];ii[(y+1)*(width+1)+x+1]=ii[y*(width+1)+x+1]+rowSum;}}
+    function rect(y0,y1,x0,x1){return ii[y1*(width+1)+x1]-ii[y0*(width+1)+x1]-ii[y1*(width+1)+x0]+ii[y0*(width+1)+x0];}
+    var notes=[];
+    treble.forEach(function(sys,sysIdx){
+      var sp=sys.spacing,left=width,right=0,ly=Math.round(sys.top);
       for(x=0;x<width;x++)if(dark[ly*width+x]){left=Math.min(left,x);right=Math.max(right,x);}
-      var heads=[];
-      for(var cy=minY;cy<=maxY;cy++)for(var cx=0;cx<width;cx++){
-        var index=cy*width+cx;if(!clean[index]||seen[index])continue;
-        var stack=[index],rows={},count=0,minX=cx,maxX=cx;seen[index]=1;
-        while(stack.length){
-          var point=stack.pop(),px=point%width,py=(point/width)|0;count++;
-          minX=Math.min(minX,px);maxX=Math.max(maxX,px);
-          var row=rows[py]||(rows[py]={min:px,max:px,n:0,sum:0});row.min=Math.min(row.min,px);row.max=Math.max(row.max,px);row.n++;row.sum+=px;
-          for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++){
-            var nx=px+dx,ny=py+dy;if(nx<0||nx>=width||ny<minY||ny>maxY)continue;
-            var next=ny*width+nx;
-            if(clean[next]&&!seen[next]){seen[next]=1;stack.push(next);}
-          }
+      var minX=Math.round(left+sp*(sysIdx===0?6.2:4.2)); // skip clef (+time signature on first system)
+      var ww=Math.max(6,Math.round(sp*1.35)),hh=Math.max(5,Math.round(sp*.95)),cands=[];
+      for(var step=-2;step<=13;step++){
+        var cy=sys.bottom-step*sp/2,y0=Math.round(cy-hh/2),y1=y0+hh;
+        if(y0<0||y1>height)continue;
+        for(var x0=minX;x0+ww<width&&x0+ww/2<right-sp*1.0;x0++){
+          var r=rect(y0,y1,x0,x0+ww)/(ww*hh);
+          if(r<.40)continue;
+          var ring=(rect(y0,y0+3,x0,x0+ww)+rect(y1-3,y1,x0,x0+ww))/(6*ww);
+          var center=rect(y0+4,y1-4,x0+5,x0+ww-5)/Math.max(1,(hh-8)*(ww-10));
+          var filled=r>=.62, hollow=!filled&&ring>.35&&center>.08&&center<.62;
+          if(hollow){var cols=0;for(var rx=Math.max(0,x0-Math.round(ww*.7));rx<Math.min(width,x0+Math.round(ww*1.7));rx++){if(rect(y0,y1,rx,rx+1)>hh*.3)cols++;}if(cols>sp*1.75)hollow=false;var q=Math.max(2,Math.round(hh*.25));if(rect(y0+3,y0+q+2,x0,x0+ww)<q*ww*.1||rect(y1-q-2,y1-3,x0,x0+ww)<q*ww*.1)hollow=false;}
+          if(filled||hollow)cands.push({score:r,x:x0+ww/2,y:cy,step:step,hollow:hollow});
         }
-        if(maxX<left+sp*3.2)continue; // 谱号区
-        // 行宽剖面找音符头：连续多行宽度约 0.8–1.9 谱距（符干行宽很窄、连音梁过宽）
-        var ys=Object.keys(rows).map(Number).sort(function(p,q){return p-q;}),group=null;
-        function flush(){
-          if(!group)return;
-          var gh=group.y1-group.y0+1;
-          if(gh>=sp*.38&&gh<=sp*1.5&&group.w>=sp*.65&&group.w<=sp*2.1)
-            heads.push({x:group.sumX/group.n,y:(group.y0+group.y1)/2,fill:group.n/(group.w*gh),w:group.w});
-          group=null;
-        }
-        ys.forEach(function(yy){
-          var row=rows[yy],w=row.max-row.min+1;
-          var headRow=w>=sp*.65&&w<=sp*2.1&&(row.n>=w*.45||(w>=sp*.9&&row.n>=4)); // 后者为空心音符头两侧
-          if(headRow&&group&&yy===group.y1+1&&Math.abs(w-group.w)<=sp*.8){
-            group.y1=yy;group.n+=row.n;group.sumX+=row.sum;group.w=Math.max(group.w,w);
-          }else{flush();if(headRow)group={y0:yy,y1:yy,n:row.n,sumX:row.sum,w:w};}
-        });
-        flush();
       }
-      heads.sort(function(p,q){return p.x-q.x||p.y-q.y;});
+      cands.sort(function(p,q){return q.score-p.score;});
       var kept=[];
-      heads.forEach(function(h){
-        if(kept.some(function(o){return Math.abs(o.x-h.x)<sp*.62&&Math.abs(o.y-h.y)<sp*.62;}))return;
-        kept.push(h);
+      cands.forEach(function(c){
+        if(kept.some(function(o){return Math.abs(o.x-c.x)<sp*.95&&Math.abs(o.y-c.y)<sp*1.2;}))return;
+        kept.push(c);
       });
+      kept.sort(function(p,q){return p.x-q.x;});
       kept.forEach(function(h){
-        var steps=Math.round((sys.bottom-h.y)/(sp/2)); // 底线 E
-        var diatonic=2+steps,degree=((diatonic%7)+7)%7+1,octave=Math.floor(diatonic/7);
-        var token=String(degree)+(octave>0?"'".repeat(octave):",".repeat(-octave));
-        notes.push(token);
-        if(h.fill<.55)notes.push('-'); // 空心音符头≈二分/全音符延音
+        var diatonic=2+h.step,degree=((diatonic%7)+7)%7+1,octave=Math.floor(diatonic/7);
+        notes.push(String(degree)+(octave>0?"'".repeat(octave):",".repeat(-octave)));
+        if(h.hollow)notes.push('-');
       });
     });
     return{notes:notes,systems:systems.length};
   }
   function staffNotes(canvas){
-    var width=Math.min(canvas.width,1400),scale=width/canvas.width,height=Math.round(canvas.height*scale);
+    var width=Math.min(canvas.__origW||canvas.width,1400),scale=width/canvas.width,height=Math.round(canvas.height*scale);
     var c=document.createElement('canvas');c.width=width;c.height=height;
     var ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.drawImage(canvas,0,0,width,height);
     var pixels=ctx.getImageData(0,0,width,height).data,gray=new Uint8Array(width*height);
