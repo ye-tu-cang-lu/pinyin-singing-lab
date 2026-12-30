@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>拼音唱词实验室 v10 · 连唱 (Legato) 乐句引擎</title>
+  <title>拼音唱词实验室 v11 · 连唱与变调修复</title>
   <style>
     :root {
       --bg: #f4f7fc;
@@ -594,7 +594,10 @@
     input[type="range"] {
       width: 100%;
       accent-color: var(--primary);
-      height: 24px;
+      height: 32px;
+      margin: 0;
+      touch-action: pan-x;
+      -webkit-tap-highlight-color: transparent;
       cursor: pointer;
     }
 
@@ -813,7 +816,7 @@
       flex-shrink: 0;
     }
   </style>
-<script src="vendor/pinyin-pro.js"></script></head>
+</head>
 <body>
   <main class="app">
     <header class="topbar">
@@ -826,7 +829,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v10</span></h1>
+          <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v12</span></h1>
           <p class="brand-subtitle">离线 Web Audio 共振峰歌声合成 · 中文拼音 / English ARPAbet 双语 · 自录人声变调嵌入</p>
         </div>
       </div>
@@ -976,6 +979,17 @@
             <span id="playStopLabel">播放唱词</span>
           </button>
 
+          <button id="pauseBtn" type="button" class="btn-tonal" disabled title="暂停或从当前位置继续演唱">
+            <svg id="pauseIcon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+              <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+            </svg>
+            <svg id="resumeIcon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="display:none">
+              <polygon points="6 4 20 12 6 20 6 4"></polygon>
+            </svg>
+            <span id="pauseLabel">暂停</span>
+          </button>
+
           <button id="legatoToggle" type="button" class="btn-outlined btn-toggle" aria-pressed="true" title="开启后同一乐句内不断气、平滑滑音、频谱交叉渐变">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3 15c3-6 6-6 9 0s6 6 9 0"></path>
@@ -1116,6 +1130,7 @@
     </section>
   </main>
 
+  <script src="vendor/pinyin-pro.js"></script>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
@@ -1147,6 +1162,50 @@
         }
       };
 
+      // Compact offline Hanzi <-> Pinyin table covering demo songs and common lyric characters
+      const HANZI_TO_PY = {
+        '好': 'hao', '一': 'yi', '朵': 'duo', '美': 'mei', '丽': 'li', '的': 'de',
+        '茉': 'mo', '莉': 'li', '花': 'hua', '芬': 'fen', '芳': 'fang', '满': 'man',
+        '枝': 'zhi', '桠': 'ya', '又': 'you', '香': 'xiang', '白': 'bai', '人': 'ren',
+        '夸': 'kua', '闪': 'shan', '亮': 'liang', '晶': 'jing', '天': 'tian', '都': 'dou',
+        '是': 'shi', '小': 'xiao', '星': 'xing', '挂': 'gua', '在': 'zai', '空': 'kong',
+        '放': 'fang', '光': 'guang', '明': 'ming', '像': 'xiang', '许': 'xu', '多': 'duo',
+        '眼': 'yan', '睛': 'jing', '两': 'liang', '只': 'zhi', '老': 'lao', '虎': 'hu',
+        '跑': 'pao', '得': 'de', '快': 'kuai', '没': 'mei', '有': 'you', '耳': 'er',
+        '朵': 'duo', '尾': 'wei', '巴': 'ba', '真': 'zhen', '奇': 'qi', '怪': 'guai',
+        '你': 'ni', '我': 'wo', '他': 'ta', '唱': 'chang', '歌': 'ge', '心': 'xin',
+        '爱': 'ai', '月': 'yue', '风': 'feng', '雨': 'yu', '山': 'shan', '水': 'shui',
+        '春': 'chun', '秋': 'qiu', '梦': 'meng', '笑': 'xiao', '说': 'shuo', '来': 'lai',
+        '去': 'qu', '啊': 'a', '啦': 'la', '呀': 'ya', '哦': 'o', '嗯': 'en',
+        '中': 'zhong', '国': 'guo', '欢': 'huan', '乐': 'le', '吧': 'ba', '嘛': 'ma',
+        '开': 'kai', '会': 'hui', '看': 'kan', '听': 'ting', '想': 'xiang', '走': 'zou',
+        '到': 'dao', '里': 'li', '面': 'mian', '上': 'shang', '下': 'xia', '大': 'da',
+        '过': 'guo', '了': 'le', '和': 'he', '才': 'cai', '知': 'zhi', '道': 'dao',
+        '生': 'sheng', '活': 'huo', '不': 'bu', '容': 'rong', '易': 'yi', '些': 'xie',
+        '话': 'hua', '藏': 'cang', '底': 'di', '还': 'hai', '弃': 'qi',
+        // 恭喜恭喜
+        '每': 'mei', '条': 'tiao', '街': 'jie', '巷': 'xiang', '个': 'ge', '嘴': 'zui',
+        '见': 'jian', '第': 'di', '句': 'ju', '就': 'jiu', '恭': 'gong', '喜': 'xi',
+        // 慌啥子嘛
+        '慌': 'huang', '啥': 'sha', '子': 'zi', '慢': 'man', '太': 'tai', '爬': 'pa',
+        '运': 'yun', '总': 'zong', '为': 'wei', '而': 'er', '等': 'deng', '待': 'dai',
+        // 天上太阳红彤彤
+        '红': 'hong', '彤': 'tong', '呃': 'e', '毛': 'mao', '泽': 'ze', '东': 'dong',
+        '领': 'ling', '导': 'dao', '们': 'men', '解': 'jie', '啦': 'la', '民': 'min',
+        '翻': 'fan', '身': 'shen', '当': 'dang', '家': 'jia', '做': 'zuo', '主': 'zhu',
+        '咿': 'yi', '哟': 'yo',
+        // 常用补充
+        '那': 'na', '这': 'zhe', '说': 'shuo', '想': 'xiang', '给': 'gei',
+        '也': 'ye', '把': 'ba', '被': 'bei', '从': 'cong', '向': 'xiang', '往': 'wang',
+        '年': 'nian', '新': 'xin', '岁': 'sui', '春': 'chun', '节': 'jie', '福': 'fu',
+        '财': 'cai', '笑': 'xiao', '哭': 'ku', '路': 'lu', '灯': 'deng', '光': 'guang',
+        '夜': 'ye', '晚': 'wan', '早': 'zao', '星': 'xing', '海': 'hai', '波': 'bo',
+        '草': 'cao', '树': 'shu', '叶': 'ye', '雪': 'xue', '舞': 'wu', '停': 'ting',
+        '回': 'hui', '再': 'zai', '呢': 'ne',
+        '阳': 'yang', '云': 'yun', '鸟': 'niao', '飞': 'fei', '绿': 'lv', '女': 'nv'
+      };
+
+      
       const EN_DEMO_SONGS = {
         twinkle: {
           title: 'Twinkle Star',
@@ -1917,8 +1976,17 @@
         engine: 'formant',       // 'formant' | 'sample'
         synthMode: 'vocoder',    // 'classic' | 'neural' | 'vocoder'
         currentSong: 'gongxi',
-        status: 'stopped',       // 'stopped' | 'playing'
+        status: 'stopped',       // 'stopped' | 'playing' | 'paused'
         runId: 0,
+        pausedOffset: 0,
+        playStartCtxTime: 0,
+        playStartOffset: 0,
+        playTotalSec: 0,
+        playSingleIndex: -1,
+        playSchedule: [],
+        liveUpdateTimer: null,
+        pendingLiveBeat: null,
+        pendingLiveBpmOrigin: null,
         bpm: 88,
         vibrato: 0.35,
         reverb: 0.28,
@@ -1932,6 +2000,7 @@
         parsedUnits: [],          // aligned [{display, py, hanzi, jianpu, type, midi, durationBeats, startBeat, parsedPy}]
         activeIndex: -1,
         customHanziOverlay: null,
+        lastAutoKeySig: null,
         isRecording: false,
         mediaRecorder: null,
         recordedChunks: [],
@@ -3050,25 +3119,168 @@
       // 5. Playback Scheduler (Strictly Locked to AudioContext.currentTime)
       // ============================================================
 
-      function stopPlayback() {
+      function getCurrentPlaybackOffset() {
+        if (state.status === 'playing' && audioCtx) {
+          const raw = audioCtx.currentTime - state.playStartCtxTime;
+          const cap = state.playTotalSec > 0 ? state.playTotalSec : raw;
+          return Math.max(0, Math.min(cap, raw));
+        }
+        if (state.status === 'paused') {
+          const cap = state.playTotalSec > 0 ? state.playTotalSec : state.pausedOffset;
+          return Math.max(0, Math.min(cap, state.pausedOffset));
+        }
+        return 0;
+      }
+
+      function clearLiveUpdateTimer() {
+        if (state.liveUpdateTimer) {
+          clearTimeout(state.liveUpdateTimer);
+          state.liveUpdateTimer = null;
+        }
+        state.pendingLiveBeat = null;
+        state.pendingLiveBpmOrigin = null;
+      }
+
+      function findScheduleAt(schedule, offsetSec) {
+        if (!schedule || !schedule.length) return { idx: -1, item: null, notePos: 0, total: 0 };
+        let idx = -1;
+        let item = null;
+        for (let i = 0; i < schedule.length; i++) {
+          const it = schedule[i];
+          if (offsetSec >= it.startOffset && offsetSec < it.endOffset) {
+            idx = i;
+            item = it;
+            break;
+          }
+          if (offsetSec >= it.endOffset) {
+            idx = i;
+            item = it;
+          }
+        }
+        if (idx < 0) {
+          idx = 0;
+          item = schedule[0];
+        }
+        return { idx, item, notePos: idx + 1, total: schedule.length };
+      }
+
+      function stopPlayback(opts = {}) {
+        clearLiveUpdateTimer();
         state.runId += 1;
         state.status = 'stopped';
+        state.pausedOffset = 0;
+        state.playStartCtxTime = 0;
+        state.playStartOffset = 0;
+        state.playTotalSec = 0;
+        state.playSingleIndex = -1;
+        state.playSchedule = [];
         if (state.rafId) {
           cancelAnimationFrame(state.rafId);
           state.rafId = null;
         }
         clearActiveNodes();
-        setActiveChip(-1);
+        if (!opts.keepChip) setActiveChip(-1);
         updatePlayButtonUI();
-        document.getElementById('vizMeta').textContent = '待机';
+        if (!opts.keepStatus) {
+          document.getElementById('vizMeta').textContent = '待机';
+        }
       }
 
-      function startPlayback(singleIndex = -1) {
-        stopPlayback();
+      function pausePlayback() {
+        if (state.status !== 'playing') return;
+        const offset = getCurrentPlaybackOffset();
+        const total = Math.max(0.01, state.playTotalSec);
+        const found = findScheduleAt(state.playSchedule, offset);
+        clearLiveUpdateTimer();
+        state.runId += 1;
+        if (state.rafId) {
+          cancelAnimationFrame(state.rafId);
+          state.rafId = null;
+        }
+        clearActiveNodes();
+        state.pausedOffset = offset;
+        state.status = 'paused';
+        if (found.item && found.item.chipIndex >= 0) {
+          setActiveChip(found.item.chipIndex);
+        }
+        updatePlayButtonUI();
+        const pct = Math.round(Math.min(100, Math.max(0, (offset / total) * 100)));
+        const posLabel = found.total > 0 ? ` · 第 ${found.notePos}/${found.total} 音` : '';
+        document.getElementById('vizMeta').textContent = `已暂停 · ${pct}%${posLabel}`;
+      }
+
+      function resumePlayback() {
+        if (state.status !== 'paused') return;
+        ensureAudioContext();
+        const resumeAt = Math.max(0, state.pausedOffset);
+        const singleIdx = state.playSingleIndex;
+        startPlayback(singleIdx, resumeAt, { isResume: true });
+      }
+
+      function scheduleLivePlaybackUpdate(reason, opts = {}) {
+        // Compute current beat BEFORE changing anything when BPM changes
+        if (state.status === 'paused') {
+          if (opts.oldBpm && opts.oldBpm > 0 && state.bpm > 0) {
+            state.pausedOffset = state.pausedOffset * (opts.oldBpm / state.bpm);
+            state.playTotalSec = state.playTotalSec * (opts.oldBpm / state.bpm);
+          }
+          return;
+        }
+        if (state.status !== 'playing') return;
+
+        // Track anchor beat for smooth multi-tick BPM drags
+        if (opts.oldBpm && opts.oldBpm > 0) {
+          if (state.pendingLiveBeat === null) {
+            const curOff = getCurrentPlaybackOffset();
+            state.pendingLiveBeat = curOff * (opts.oldBpm / 60);
+            state.pendingLiveBpmOrigin = opts.oldBpm;
+          }
+        }
+
+        // For classic/neural/sample reverb, GainNode already updated instantaneously
+        if (reason === 'reverb' && !(state.engine === 'formant' && state.synthMode === 'vocoder')) {
+          return;
+        }
+
+        if (state.liveUpdateTimer) {
+          clearTimeout(state.liveUpdateTimer);
+        }
+        state.liveUpdateTimer = setTimeout(() => {
+          state.liveUpdateTimer = null;
+          if (state.status !== 'playing') {
+            state.pendingLiveBeat = null;
+            state.pendingLiveBpmOrigin = null;
+            return;
+          }
+          let resumeOffset = getCurrentPlaybackOffset();
+          if (state.pendingLiveBeat !== null && state.bpm > 0) {
+            resumeOffset = state.pendingLiveBeat * (60 / state.bpm);
+            state.pendingLiveBeat = null;
+            state.pendingLiveBpmOrigin = null;
+          }
+          const singleIdx = state.playSingleIndex;
+          startPlayback(singleIdx, resumeOffset, { isLiveRestart: true });
+        }, 140);
+      }
+
+      function startPlayback(singleIndex = -1, startOffsetSec = 0, opts = {}) {
+        // Tear down any previous audio nodes & rAF without wiping pause/live state unexpectedly
+        if (!opts.isLiveRestart) clearLiveUpdateTimer();
+        state.runId += 1;
+        if (state.rafId) {
+          cancelAnimationFrame(state.rafId);
+          state.rafId = null;
+        }
+        clearActiveNodes();
+
         const ctx = ensureAudioContext();
-        if (!ctx) return;
+        if (!ctx) {
+          stopPlayback();
+          return;
+        }
 
         if (state.engine === 'sample' && !state.baseSampleBuffer && state.customSamples.size === 0) {
+          stopPlayback();
           showToast('请先录制基准元音或上传拼音音频，或切换回共振峰电子歌声');
           return;
         }
@@ -3078,22 +3290,13 @@
           : state.parsedUnits;
 
         if (!units.length) {
+          stopPlayback();
           showToast('请先输入唱词和简谱');
           return;
         }
 
-        if (!ctx) return;
-        const myRunId = state.runId;
-        state.status = 'playing';
-        updatePlayButtonUI();
-        document.getElementById('vizMeta').textContent = '播放中…';
-
         const beatSec = 60 / state.bpm;
-        const startTime = ctx.currentTime + 0.06;
         const schedule = [];
-        let prevFreq = null;
-
-        // Build schedule timeline for chip highlight sync (shared across all 3 synth engines)
         let cursorBeats = 0;
         for (const u of units) {
           const uStart = singleIndex >= 0 ? 0 : u.startBeat;
@@ -3108,6 +3311,24 @@
           cursorBeats = Math.max(cursorBeats, uStart + uDurBeats);
         }
 
+        const totalSec = cursorBeats * beatSec;
+        const clampedOffset = Math.max(0, Math.min(Math.max(0, totalSec - 0.01), Number(startOffsetSec) || 0));
+
+        const myRunId = state.runId;
+        state.status = 'playing';
+        state.pausedOffset = clampedOffset;
+        state.playStartOffset = clampedOffset;
+        state.playTotalSec = totalSec;
+        state.playSingleIndex = singleIndex;
+        state.playSchedule = schedule;
+        updatePlayButtonUI();
+
+        const startTime = ctx.currentTime + 0.04;
+        // Virtual zero time so (ctx.currentTime - state.playStartCtxTime) === absolute musical offset
+        state.playStartCtxTime = startTime - clampedOffset;
+
+        let prevFreq = null;
+
         // Fast-path: 24 kHz Harmonic-plus-Noise Vocoder (v8) plays as ONE rock-solid AudioBufferSourceNode!
         if (state.engine === 'formant' && state.synthMode === 'vocoder') {
           const vUnits = singleIndex >= 0 ? units.map((u) => ({ ...u, startBeat: 0 })) : units;
@@ -3119,16 +3340,19 @@
           // Direct clean path to masterGain (vocoder already includes built-in pure-JS comb reverb!)
           if (masterGain) src.connect(masterGain);
           else src.connect(ctx.destination);
-          src.start(startTime - rendered.startPadSec + 0.04);
 
-          const totalSec = cursorBeats * beatSec;
-          if (schedule.length > 0) {
-            setActiveChip(schedule[0].chipIndex);
-            document.getElementById('vizMeta').textContent = `${schedule[0].label} · 简谱 ${schedule[0].jianpu}`;
+          const bufOffset = Math.max(0, Math.min(Math.max(0, buf.duration - 0.02), clampedOffset + (clampedOffset > 0 ? rendered.startPadSec : 0)));
+          const when = clampedOffset > 0 ? startTime : (startTime - rendered.startPadSec + 0.04);
+          src.start(when, bufOffset);
+
+          const initFound = findScheduleAt(schedule, clampedOffset);
+          if (initFound.item) {
+            setActiveChip(initFound.item.chipIndex);
+            document.getElementById('vizMeta').textContent = `${initFound.item.label} · 简谱 ${initFound.item.jianpu}`;
           }
           function tickVoc() {
             if (state.runId !== myRunId) return;
-            const elapsed = ctx.currentTime - startTime;
+            const elapsed = ctx.currentTime - state.playStartCtxTime;
             if (elapsed >= totalSec + 0.1) { stopPlayback(); return; }
             let found = -1;
             for (let i = 0; i < schedule.length; i++) {
@@ -3150,19 +3374,28 @@
         const allNoteUnits = units.filter((x) => x.type === 'note');
         let noteCursor = 0;
 
-        // Schedule vocal notes (classic v6 / neural v7 / sample mode)
+        // Schedule vocal notes (classic v6 / neural v7 / sample mode) skipping already-passed notes
         for (const u of units) {
           const uStart = singleIndex >= 0 ? 0 : u.startBeat;
           const uDurBeats = u.durationBeats;
+          const noteStartSec = uStart * beatSec;
+          const noteEndSec = (uStart + uDurBeats) * beatSec;
+
           if (u.type === 'note' && u.midi !== null) {
             const shiftedMidi = u.midi + state.transpose;
             const freq = midiToFreq(shiftedMidi);
-            const tStart = startTime + uStart * beatSec;
-            const tDur = uDurBeats * beatSec;
-
             const prevU = noteCursor > 0 ? allNoteUnits[noteCursor - 1] : null;
             const nextU = noteCursor + 1 < allNoteUnits.length ? allNoteUnits[noteCursor + 1] : null;
             noteCursor += 1;
+
+            if (noteEndSec <= clampedOffset + 0.005) {
+              prevFreq = freq;
+              continue;
+            }
+
+            const tStart = noteStartSec < clampedOffset ? startTime : (startTime + (noteStartSec - clampedOffset));
+            const tDur = noteStartSec < clampedOffset ? Math.max(0.05, noteEndSec - clampedOffset) : (noteEndSec - noteStartSec);
+
             const isEnNote = state.lang === 'en' && Boolean(u.arpa);
             const neuralFrames = (state.synthMode === 'neural')
               ? predictNeuralFrames(
@@ -3196,15 +3429,6 @@
           } else if (u.type === 'rest') {
             prevFreq = null;
           }
-
-          schedule.push({
-            chipIndex: u.chipIndex,
-            startOffset: uStart * beatSec,
-            endOffset: (uStart + uDurBeats) * beatSec,
-            label: u.display,
-            jianpu: u.jianpu
-          });
-          cursorBeats = Math.max(cursorBeats, uStart + uDurBeats);
         }
 
         // Schedule soft piano-like chords every 4 beats if enabled
@@ -3214,24 +3438,29 @@
           const chordDegs = (song && song.chords) ? song.chords : [0, 4, 3, 0];
           const totalBars = Math.ceil(cursorBeats / 4);
           for (let bar = 0; bar < totalBars; bar++) {
+            const cStartSec = bar * 4 * beatSec;
+            const cDurSec = 3.85 * beatSec;
+            const cEndSec = cStartSec + cDurSec;
+            if (cEndSec <= clampedOffset + 0.01) continue;
             const deg = chordDegs[bar % chordDegs.length];
             const rootMidi = 48 + SCALE_SEMITONES[deg % 7] + state.transpose;
-            scheduleChord(ctx, startTime + bar * 4 * beatSec, 3.85 * beatSec, rootMidi);
+            const tStart = cStartSec < clampedOffset ? startTime : (startTime + (cStartSec - clampedOffset));
+            const tDur = cStartSec < clampedOffset ? Math.max(0.08, cEndSec - clampedOffset) : cDurSec;
+            scheduleChord(ctx, tStart, tDur, rootMidi);
           }
         }
 
-        const totalSec = cursorBeats * beatSec;
-
-        // Highlight first playable note right away so mobile tap gives instant feedback
-        if (schedule.length > 0) {
-          setActiveChip(schedule[0].chipIndex);
-          document.getElementById('vizMeta').textContent = `${schedule[0].label} · 简谱 ${schedule[0].jianpu}`;
+        // Highlight current note right away for instant tactile feedback
+        const initFound = findScheduleAt(schedule, clampedOffset);
+        if (initFound.item) {
+          setActiveChip(initFound.item.chipIndex);
+          document.getElementById('vizMeta').textContent = `${initFound.item.label} · 简谱 ${initFound.item.jianpu}`;
         }
 
         // Strictly locked visual highlight loop using AudioContext.currentTime
         function tick() {
           if (state.runId !== myRunId) return;
-          const elapsed = ctx.currentTime - startTime;
+          const elapsed = ctx.currentTime - state.playStartCtxTime;
           if (elapsed >= totalSec + 0.05) {
             stopPlayback();
             return;
@@ -3499,7 +3728,7 @@
         const base = getExportBaseName();
         const modeLabel = (state.lang === 'en' ? 'English ARPAbet' : '中文拼音') + ' / ' + state.synthMode;
         const lines = [
-          `拼音唱词实验室 v10 导出词谱`,
+          `拼音唱词实验室 v11 导出词谱`,
           `曲名: ${base}`,
           `模式: ${modeLabel} | BPM: ${state.bpm} | 变调: ${state.transpose >= 0 ? '+' + state.transpose : state.transpose}`,
           '',
@@ -3913,7 +4142,7 @@
         };
       }
 
-      function rebuildAlignment() {
+      function rebuildAlignment(opts = {}) {
         const melodyEl = document.getElementById('melodyInput');
         const lyricsEl = document.getElementById('lyricsInput');
         let melodyRaw = melodyEl.value;
@@ -3943,12 +4172,16 @@
           lyricsEl.value = lyricsRaw;
           smartUnmapped = smartTwoLine.unmapped;
           smartInfo = smartTwoLine;
-          if (smartTwoLine.keySig && state.transpose !== smartTwoLine.keySig.transpose) {
+          const nextKeyLabel = smartTwoLine.keySig ? smartTwoLine.keySig.keyLabel : null;
+          if (!opts.fromTransposeSlider && smartTwoLine.keySig && nextKeyLabel !== state.lastAutoKeySig) {
+            state.lastAutoKeySig = nextKeyLabel;
             state.transpose = smartTwoLine.keySig.transpose;
             const ts = document.getElementById('transposeSlider');
             const tv = document.getElementById('transposeVal');
             if (ts) ts.value = String(state.transpose);
             if (tv) tv.textContent = state.transpose > 0 ? `+${state.transpose}` : String(state.transpose);
+          } else if (!opts.fromTransposeSlider && !nextKeyLabel) {
+            state.lastAutoKeySig = null;
           }
           state.customHanziOverlay = smartTwoLine.lang === 'zh' && smartTwoLine.hanziTokens.some(Boolean)
             ? { lyricsKey: lyricsRaw.trim(), hanziTokens: smartTwoLine.hanziTokens }
@@ -3956,6 +4189,7 @@
           document.querySelectorAll('.song-pill').forEach((p) => p.setAttribute('aria-pressed', 'false'));
         } else {
           state.customHanziOverlay = null;
+          if (!opts.fromTransposeSlider) state.lastAutoKeySig = null;
         }
 
         const isEn = state.lang === 'en';
@@ -4046,7 +4280,7 @@
           (notice.lastElementChild||notice).innerHTML = '支持内置 200+ 常见歌词词典 + 规则式 G2P 兜底；多音节词可用连字符拆分（如 <code>twin-kle</code>），或直接输入 ARPAbet 音素（如 <code>HH/AE/P/IY</code> 或 <code>[HH AE]</code>）。';
         } else if (smartInfo) {
           notice.className = 'parser-notice';
-          const kNote = smartInfo.keySig ? ` · 已识别 ${smartInfo.keySig.keyLabel} → 变调 ${smartInfo.keySig.transpose > 0 ? '+' + smartInfo.keySig.transpose : smartInfo.keySig.transpose}` : '';
+          const kNote = smartInfo.keySig ? (state.transpose === smartInfo.keySig.transpose ? ` · 已识别 ${smartInfo.keySig.keyLabel} → 变调 ${smartInfo.keySig.transpose > 0 ? '+' + smartInfo.keySig.transpose : smartInfo.keySig.transpose}` : ` · 原谱 ${smartInfo.keySig.keyLabel}（已手动变调 ${state.transpose > 0 ? '+' + state.transpose : state.transpose}）`) : '';
           (notice.lastElementChild||notice).textContent = `已自动识别 ${smartInfo.pairedLines} 组两行对照谱：${smartInfo.sungCount} 个唱音 / ${smartInfo.totalBeats} 拍${kNote}，直接点击「播放唱词」即可开唱！`;
         } else {
           notice.className = 'parser-notice';
@@ -4115,12 +4349,23 @@
 
       function updatePlayButtonUI() {
         const playing = state.status === 'playing';
-        document.getElementById('playIcon').style.display = playing ? 'none' : '';
-        document.getElementById('stopIcon').style.display = playing ? '' : 'none';
-        document.getElementById('playStopLabel').textContent = playing ? '停止' : '播放唱词';
+        const paused = state.status === 'paused';
+        const active = playing || paused;
+        document.getElementById('playIcon').style.display = active ? 'none' : '';
+        document.getElementById('stopIcon').style.display = active ? '' : 'none';
+        document.getElementById('playStopLabel').textContent = active ? '停止' : '播放唱词';
         const btn = document.getElementById('playStopBtn');
-        btn.classList.toggle('btn-danger', playing);
-        btn.classList.toggle('btn-primary', !playing);
+        btn.classList.toggle('btn-danger', active);
+        btn.classList.toggle('btn-primary', !active);
+
+        const pauseBtn = document.getElementById('pauseBtn');
+        if (pauseBtn) {
+          pauseBtn.disabled = !active;
+          pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
+          document.getElementById('pauseIcon').style.display = paused ? 'none' : '';
+          document.getElementById('resumeIcon').style.display = paused ? '' : 'none';
+          document.getElementById('pauseLabel').textContent = paused ? '继续' : '暂停';
+        }
       }
 
       function renderSongPills() {
@@ -4231,7 +4476,7 @@
       });
 
       document.getElementById('fillPairChipBtn').addEventListener('click', () => {
-        if (state.status === 'playing') stopPlayback();
+        if (state.status === 'playing' || state.status === 'paused') stopPlayback();
         document.getElementById('melodyInput').value = PAIR_EXAMPLE_TEXT;
         rebuildAlignment();
         showToast('已填入两行对照谱示例，直接点播放即可开唱');
@@ -4240,7 +4485,6 @@
       document.getElementById('langEnBtn').addEventListener('click', () => setLanguage('en'));
       function setSynthMode(mode) {
         if (state.synthMode === mode) return;
-        stopPlayback();
         state.synthMode = mode;
         document.getElementById('modeClassicBtn').setAttribute('aria-selected', mode === 'classic' ? 'true' : 'false');
         document.getElementById('modeNeuralBtn').setAttribute('aria-selected', mode === 'neural' ? 'true' : 'false');
@@ -4251,6 +4495,9 @@
           vocoder: '已切换至：谐波+噪声声码器 (v8)'
         };
         showToast(labelMap[mode] || mode);
+        if (state.status === 'playing') {
+          scheduleLivePlaybackUpdate('engine');
+        }
       }
       document.getElementById('modeClassicBtn').addEventListener('click', () => setSynthMode('classic'));
       document.getElementById('modeNeuralBtn').addEventListener('click', () => setSynthMode('neural'));
@@ -4274,17 +4521,31 @@
 
       document.getElementById('playStopBtn').addEventListener('click', () => {
         try {
-          if (state.status === 'playing') {
+          if (state.status === 'playing' || state.status === 'paused') {
             stopPlayback();
           } else {
             // Unlock Web Audio synchronously inside click gesture on mobile Safari/Chrome/WebView
             ensureAudioContext();
             rebuildAlignment();
-            startPlayback(-1);
+            startPlayback(-1, 0);
           }
         } catch (err) {
           stopPlayback();
           const msg = '播放出错: ' + (err && err.message ? err.message : String(err));
+          showToast(msg);
+          document.getElementById('vizMeta').textContent = msg;
+        }
+      });
+
+      document.getElementById('pauseBtn').addEventListener('click', () => {
+        try {
+          if (state.status === 'playing') {
+            pausePlayback();
+          } else if (state.status === 'paused') {
+            resumePlayback();
+          }
+        } catch (err) {
+          const msg = '暂停/继续出错: ' + (err && err.message ? err.message : String(err));
           showToast(msg);
           document.getElementById('vizMeta').textContent = msg;
         }
@@ -4297,48 +4558,58 @@
         state.legato = !state.legato;
         e.currentTarget.setAttribute('aria-pressed', state.legato ? 'true' : 'false');
         showToast(state.legato ? '已开启连唱 (Legato)' : '已关闭连唱（逐字模式）');
+        scheduleLivePlaybackUpdate('legato');
       });
 
       document.getElementById('legatoSlider').addEventListener('input', (e) => {
         state.legatoAmount = Number(e.target.value) / 100;
         document.getElementById('legatoVal').textContent = `${e.target.value}%`;
+        scheduleLivePlaybackUpdate('legato');
       });
 
       document.getElementById('accompToggle').addEventListener('click', (e) => {
         state.accomp = !state.accomp;
         e.currentTarget.setAttribute('aria-pressed', state.accomp ? 'true' : 'false');
+        scheduleLivePlaybackUpdate('accomp');
       });
 
       document.getElementById('bpmSlider').addEventListener('input', (e) => {
+        const oldBpm = state.bpm;
         state.bpm = Number(e.target.value);
         document.getElementById('bpmVal').textContent = String(state.bpm);
+        scheduleLivePlaybackUpdate('bpm', { oldBpm });
       });
 
       document.getElementById('vibratoSlider').addEventListener('input', (e) => {
         state.vibrato = Number(e.target.value) / 100;
         document.getElementById('vibratoVal').textContent = `${e.target.value}%`;
+        scheduleLivePlaybackUpdate('vibrato');
       });
 
       document.getElementById('reverbSlider').addEventListener('input', (e) => {
         state.reverb = Number(e.target.value) / 100;
         document.getElementById('reverbVal').textContent = `${e.target.value}%`;
         updateReverbMix();
+        scheduleLivePlaybackUpdate('reverb');
       });
 
-      document.getElementById('transposeSlider').addEventListener('input', (e) => {
+      function handleTransposeChange(e) {
         state.transpose = Number(e.target.value);
         const v = state.transpose;
         document.getElementById('transposeVal').textContent = v > 0 ? `+${v}` : String(v);
-        rebuildAlignment();
-      });
+        rebuildAlignment({ fromTransposeSlider: true });
+        scheduleLivePlaybackUpdate('transpose');
+      }
+      document.getElementById('transposeSlider').addEventListener('input', handleTransposeChange);
+      document.getElementById('transposeSlider').addEventListener('change', handleTransposeChange);
 
       document.getElementById('lyricsInput').addEventListener('input', () => {
-        if (state.status === 'playing') stopPlayback();
+        if (state.status === 'playing' || state.status === 'paused') stopPlayback();
         rebuildAlignment();
       });
 
       document.getElementById('melodyInput').addEventListener('input', () => {
-        if (state.status === 'playing') stopPlayback();
+        if (state.status === 'playing' || state.status === 'paused') stopPlayback();
         rebuildAlignment();
       });
 
@@ -4355,5 +4626,35 @@
       drawVisualizer();
     })();
   </script>
-<div id="unified-footer" style="text-align:center;margin:16px 0;font-size:14px;line-height:2"><a href="https://ye-tu-cang-lu.github.io/shiguang/">🏠 拾光主页</a> · <a href="https://ye-tu-cang-lu.github.io/music-box/">🎵 音乐盒</a> · <a href="https://ye-tu-cang-lu.github.io/image-to-braille/">⠿ 图片转盲文</a> · <a href="https://ye-tu-cang-lu.github.io/python-compiler/">🐍 编译器</a><br>作者 <a href="https://x.com/Nokia_users">@Nokia_users</a> · <a href="https://t.me/YeTuCangLuHub">Telegram 频道</a> · <a href="https://github.com/ye-tu-cang-lu/pinyin-singing-lab/issues">意见反馈</a></div><button id="clearLyricsBtn" style="position:fixed;right:14px;bottom:74px;z-index:9999;padding:10px 14px;border-radius:999px;border:0;background:#ff3b30;color:#fff;font-size:14px">清空歌词</button><script>document.getElementById("clearLyricsBtn").onclick=function(){["lyricsInput","melodyInput"].forEach(function(id){var e=document.getElementById(id);if(e){e.value="";e.dispatchEvent(new Event("input",{bubbles:true}));}});};</script><script id="url-params">(function(){var q=new URLSearchParams(location.search),score=q.get("score"),lyrics=q.get("lyrics");if(!score&&!lyrics)return;setTimeout(function(){var m=document.getElementById("melodyInput"),l=document.getElementById("lyricsInput");if(score&&m){m.value=score;m.dispatchEvent(new Event("input",{bubbles:true}));}if(lyrics&&l){l.value=lyrics;l.dispatchEvent(new Event("input",{bubbles:true}));}var n=document.getElementById("parserNotice");if(n&&(n.lastElementChild||n))(n.lastElementChild||n).textContent="已从编译器带入乐谱/歌词，点「播放唱词」开始唱。";},400);})();</script><script data-goatcounter="https://yetucanglu-pinyin.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script></body>
+
+  <footer style="text-align:center;padding:18px 12px 90px;font-size:13px;line-height:2;opacity:.85">
+    <a href="https://ye-tu-cang-lu.github.io/shiguang/">🏠拾光主页</a> ·
+    <a href="https://ye-tu-cang-lu.github.io/music-box/">七音阶音乐盒</a> ·
+    <a href="https://ye-tu-cang-lu.github.io/image-to-braille/">图片转盲文</a> ·
+    <a href="https://ye-tu-cang-lu.github.io/python-compiler/">Python 编译器</a><br>
+    作者 <a href="https://x.com/Nokia_users">@Nokia_users</a> ·
+    <a href="https://t.me/YeTuCangLuHub">Telegram</a> ·
+    <a href="https://github.com/ye-tu-cang-lu/pinyin-singing-lab/issues">意见反馈</a>
+  </footer>
+  <button id="clearLyricsBtn" style="position:fixed;right:14px;bottom:18px;z-index:999;background:#d32f2f;color:#fff;border:0;border-radius:999px;padding:10px 16px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.3)">清空歌词</button>
+  <script>
+    document.getElementById('clearLyricsBtn').addEventListener('click',function(){
+      var l=document.getElementById('lyricsInput'),m=document.getElementById('melodyInput');
+      if(l){l.value='';l.dispatchEvent(new Event('input',{bubbles:true}));}
+      if(m){m.value='';m.dispatchEvent(new Event('input',{bubbles:true}));}
+    });
+    (function(){
+      var q=new URLSearchParams(location.search);
+      var score=q.get('score'),lyrics=q.get('lyrics');
+      if(score||lyrics){
+        var m=document.getElementById('melodyInput'),l=document.getElementById('lyricsInput');
+        if(score&&m){m.value=score;m.dispatchEvent(new Event('input',{bubbles:true}));}
+        if(lyrics&&l){l.value=lyrics;l.dispatchEvent(new Event('input',{bubbles:true}));}
+        var n=document.getElementById('parserNotice');
+        if(n){var t=n.lastElementChild||n;t.textContent='已从其他工具导入乐谱，点击「播放唱词」即可开唱。';}
+      }
+    })();
+  </script>
+  <script data-goatcounter="https://yetucanglu-pinyin.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+</body>
 </html>
