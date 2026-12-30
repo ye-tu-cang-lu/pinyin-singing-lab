@@ -238,6 +238,19 @@
       opacity: 0.65;
     }
 
+    /* Score recognition: colorful, consistent with WAV export */
+    .btn-outlined.btn-recognize {
+      background: linear-gradient(135deg, var(--primary), var(--secondary));
+      border-color: transparent;
+      color: var(--on-primary);
+      box-shadow: var(--shadow-md);
+      transition: filter 0.2s ease, box-shadow 0.2s ease;
+    }
+    .btn-outlined.btn-recognize:hover {
+      background: linear-gradient(135deg, var(--primary), var(--secondary));
+      filter: brightness(1.08) saturate(1.15);
+    }
+
     .btn-outlined {
       background: transparent;
       border-color: var(--outline);
@@ -1230,7 +1243,7 @@ footer {
           <button id="exportScoreJsonBtn" type="button" class="btn-outlined" title="导出可与音乐盒互通的统一词谱 JSON">导出统一词谱 JSON</button>
           <label class="btn-outlined" for="importScoreJsonFile" style="display:inline-flex;align-items:center;cursor:pointer;">导入统一词谱 JSON</label>
           <input id="importScoreJsonFile" type="file" accept=".json,application/json" hidden />
-          <label class="btn-outlined" for="scoreImageInput" style="display:inline-flex;align-items:center;cursor:pointer;">🎼 识别乐谱图片/PDF</label>
+          <label class="btn-outlined btn-recognize" for="scoreImageInput" style="display:inline-flex;align-items:center;cursor:pointer;">🎼 识别乐谱图片/PDF</label>
           <input id="scoreImageInput" type="file" accept="image/*,.pdf,application/pdf" hidden />
           <span id="scoreImageStatus" class="section-hint" role="status" aria-live="polite" style="flex-basis:100%;white-space:normal;">支持印刷简谱与清晰五线谱（高音谱号）图片/PDF；五线谱按 C 大调估算、不含调号，结果请核对。首次识别需联网加载识别库。</span>
           <button id="exportTxtBtn" type="button" class="btn-outlined" title="导出对齐后的歌词、拼音与简谱文本">
