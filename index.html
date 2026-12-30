@@ -1178,6 +1178,9 @@ footer {
           <button id="exportScoreJsonBtn" type="button" class="btn-outlined" title="导出可与音乐盒互通的统一词谱 JSON">导出统一词谱 JSON</button>
           <label class="btn-outlined" for="importScoreJsonFile" style="display:inline-flex;align-items:center;cursor:pointer;">导入统一词谱 JSON</label>
           <input id="importScoreJsonFile" type="file" accept=".json,application/json" hidden />
+          <label class="btn-outlined" for="scoreImageInput" style="display:inline-flex;align-items:center;cursor:pointer;">🎼 识别乐谱图片/PDF</label>
+          <input id="scoreImageInput" type="file" accept="image/*,.pdf,application/pdf" hidden />
+          <span id="scoreImageStatus" class="section-hint" role="status" aria-live="polite" style="flex-basis:100%;white-space:normal;">支持印刷简谱、清晰五线谱图片或 PDF；首次识别需联网加载识别库。</span>
           <button id="exportTxtBtn" type="button" class="btn-outlined" title="导出对齐后的歌词、拼音与简谱文本">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -4881,6 +4884,156 @@ footer {
     })();
   </script>
 
+
+<script id="score-image-recognition">
+(function(){
+  'use strict';
+  var input=document.getElementById('scoreImageInput');
+  var status=document.getElementById('scoreImageStatus');
+  if(!input||!status)return;
+  function say(message){status.textContent=message;}
+  function loadScript(url){
+    window.__pinyinScoreLoads=window.__pinyinScoreLoads||{};
+    if(window.__pinyinScoreLoads[url])return window.__pinyinScoreLoads[url];
+    var task=new Promise(function(resolve,reject){
+      var s=document.createElement('script');s.src=url;
+      s.onload=resolve;s.onerror=function(){delete window.__pinyinScoreLoads[url];reject(new Error('识别组件加载失败'));};
+      document.head.appendChild(s);
+    });
+    window.__pinyinScoreLoads[url]=task;return task;
+  }
+  function fileToCanvases(file){
+    if(file.type==='application/pdf'||/\.pdf$/i.test(file.name)){
+      say('正在读取 PDF（首次需联网加载组件）…');
+      return loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js').then(function(){
+        pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        return file.arrayBuffer();
+      }).then(function(buf){return pdfjsLib.getDocument({data:buf}).promise;}).then(function(pdf){
+        var count=Math.min(pdf.numPages,3),chain=Promise.resolve(),out=[];
+        for(var i=1;i<=count;i++)(function(pageNo){
+          chain=chain.then(function(){return pdf.getPage(pageNo);}).then(function(page){
+            var base=page.getViewport({scale:1}),scale=Math.min(2,2400/Math.max(base.width,base.height)),vp=page.getViewport({scale:scale});
+            var canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;
+            return page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise.then(function(){out.push(canvas);});
+          });
+        })(i);
+        return chain.then(function(){return out;});
+      });
+    }
+    return new Promise(function(resolve,reject){
+      var image=new Image(),url=URL.createObjectURL(file);
+      image.onload=function(){
+        var scale=Math.min(1,1800/image.width),canvas=document.createElement('canvas');
+        canvas.width=Math.round(image.width*scale);canvas.height=Math.round(image.height*scale);
+        canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+        URL.revokeObjectURL(url);resolve([canvas]);
+      };
+      image.onerror=function(){URL.revokeObjectURL(url);reject(new Error('图片无法读取'));};
+      image.src=url;
+    });
+  }
+  // 五线谱基础估算：检测五条谱线，按音符头垂直位置映射 C 大调音级。
+  function staffNotes(canvas){
+    var width=Math.min(canvas.width,1100),scale=width/canvas.width,height=Math.round(canvas.height*scale);
+    var c=document.createElement('canvas');c.width=width;c.height=height;
+    var ctx=c.getContext('2d');ctx.drawImage(canvas,0,0,width,height);
+    var pixels=ctx.getImageData(0,0,width,height).data,dark=new Uint8Array(width*height),rowCount=new Int32Array(height);
+    for(var y=0;y<height;y++)for(var x=0;x<width;x++){
+      var p=(y*width+x)*4;if(pixels[p]*.3+pixels[p+1]*.59+pixels[p+2]*.11<155){dark[y*width+x]=1;rowCount[y]++;}
+    }
+    var lines=[],start=-1;
+    for(var yy=0;yy<=height;yy++){
+      var isLine=yy<height&&rowCount[yy]>width*.35;
+      if(isLine&&start<0)start=yy;
+      if(!isLine&&start>=0){lines.push((start+yy-1)/2);start=-1;}
+    }
+    var systems=[];
+    for(var a=0;a+4<lines.length;a++){
+      var spacing=(lines[a+4]-lines[a])/4;if(spacing<6||spacing>60)continue;
+      var valid=true;for(var k=0;k<4;k++)if(Math.abs((lines[a+k+1]-lines[a+k])-spacing)>spacing*.35)valid=false;
+      if(valid){systems.push({top:lines[a],bottom:lines[a+4],spacing:spacing});a+=4;}
+    }
+    if(!systems.length)return [];
+    var lineRow=new Uint8Array(height);
+    lines.forEach(function(line){for(var r=Math.max(0,Math.round(line)-1);r<=Math.min(height-1,Math.round(line)+1);r++)lineRow[r]=1;});
+    var seen=new Uint8Array(width*height),notes=[];
+    systems.forEach(function(sys){
+      var minY=Math.max(0,Math.round(sys.top-sys.spacing*2.5)),maxY=Math.min(height-1,Math.round(sys.bottom+sys.spacing*2.5)),blobs=[];
+      for(var cy=minY;cy<=maxY;cy++)for(var cx=0;cx<width;cx++){
+        var index=cy*width+cx;if(!dark[index]||seen[index]||lineRow[cy])continue;
+        var stack=[index],count=0,minX=cx,maxX=cx,minBlobY=cy,maxBlobY=cy,sumY=0;seen[index]=1;
+        while(stack.length){
+          var point=stack.pop(),px=point%width,py=(point/width)|0;count++;sumY+=py;
+          minX=Math.min(minX,px);maxX=Math.max(maxX,px);minBlobY=Math.min(minBlobY,py);maxBlobY=Math.max(maxBlobY,py);
+          var neighbors=[point-1,point+1,point-width,point+width];
+          for(var n=0;n<4;n++){
+            var next=neighbors[n];if(next<0||next>=width*height)continue;
+            var nx=next%width,ny=(next/width)|0;
+            if(Math.abs(nx-px)>1||ny<minY||ny>maxY||lineRow[ny])continue;
+            if(dark[next]&&!seen[next]){seen[next]=1;stack.push(next);}
+          }
+        }
+        var bw=maxX-minX+1,bh=maxBlobY-minBlobY+1;
+        if(bw>=sys.spacing*.45&&bw<=sys.spacing*2&&bh>=sys.spacing*.4&&bh<=sys.spacing*1.7&&count>=bw*bh*.35)
+          blobs.push({x:(minX+maxX)/2,y:sumY/count});
+      }
+      blobs.sort(function(a,b){return a.x-b.x;});var last=-1e9;
+      blobs.forEach(function(blob){
+        if(blob.x-last<sys.spacing*.7)return;last=blob.x;
+        var steps=Math.round((sys.bottom-blob.y)/(sys.spacing/2));
+        notes.push(((2+steps)%7+7)%7+1);
+      });
+    });
+    return notes;
+  }
+  function recognizeText(canvases){
+    say('正在加载文字识别库（首次需联网）…');
+    return loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js').then(function(){
+      var chain=Promise.resolve(),texts=[];
+      canvases.forEach(function(canvas){chain=chain.then(function(){
+        say('正在识别简谱数字与歌词…');return Tesseract.recognize(canvas,'chi_sim+eng');
+      }).then(function(result){texts.push(result.data.text||'');});});
+      return chain.then(function(){return texts.join('\n');});
+    });
+  }
+  input.addEventListener('change',function(){
+    var file=input.files&&input.files[0];input.value='';if(!file)return;
+    var pdf=file.type==='application/pdf'||/\.pdf$/i.test(file.name),image=file.type.indexOf('image/')===0||/\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name);
+    if(!pdf&&!image){say('文件格式不支持，请选择图片或 PDF。');return;}
+    if(file.size>20*1024*1024){say('文件超过 20 MB，请压缩后重试。');return;}
+    say('正在分析乐谱…');
+    fileToCanvases(file).then(function(canvases){
+      var staff=[];canvases.forEach(function(canvas){try{staff=staff.concat(staffNotes(canvas));}catch(e){}});
+      return recognizeText(canvases).then(function(text){return{text:text,staff:staff};})
+        .catch(function(error){return{text:'',staff:staff,ocrFail:true,error:error};});
+    }).then(function(result){
+      var lines=result.text.split('\n').map(function(line){return line.trim();}).filter(Boolean);
+      var digitLines=[],lyricLines=[],started=false;
+      lines.forEach(function(line){
+        var digits=line.match(/[1-7]/g)||[],compact=line.replace(/\s/g,'');
+        if(!started&&digits.length>=3&&digits.length>=compact.length*.5)started=true;
+        if(!started)return;
+        if(digits.length>=3&&digits.length>=compact.length*.5)digitLines.push(digits.join(' '));
+        else if(/[\u4e00-\u9fff]/.test(line)&&!/演唱|词曲|记谱|作词|作曲|编曲|原唱|翻唱|曲谱源|本曲谱|演唱者/.test(line)&&(line.match(/[\u4e00-\u9fff]/g)||[]).length>=4)
+          lyricLines.push(line.replace(/[^\u4e00-\u9fff，。！？、\s]/g,'').trim());
+      });
+      var ocrDigits=digitLines.join(' ').split(/\s+/).filter(Boolean),score=[],source='';
+      if(ocrDigits.length>=4){score=ocrDigits;source='简谱文字识别';}
+      else if(result.staff.length>=4){score=result.staff.map(String);source='五线谱音符位置估算';}
+      else if(ocrDigits.length){score=ocrDigits;source='简谱文字识别（结果较少）';}
+      else{source='未检测到足够清晰的音符';}
+      if(!score.length)throw new Error(source+'。请尝试更清晰、正对、无遮挡的乐谱图片。');
+      var melody=score.join(' '),lyrics=lyricLines.join(' ');
+      var melodyInput=document.getElementById('melodyInput'),lyricsInput=document.getElementById('lyricsInput');
+      if(!melodyInput||!lyricsInput)throw new Error('未找到拼音唱词输入框');
+      melodyInput.value=melody;melodyInput.dispatchEvent(new Event('input',{bubbles:true}));
+      if(lyrics){lyricsInput.value=lyrics;lyricsInput.dispatchEvent(new Event('input',{bubbles:true}));}
+      say('识别完成：'+source+'，共 '+score.length+' 个音符。'+(lyrics?'同时提取了歌词。':'未可靠提取歌词，请手动输入或粘贴拼音。')+' 请核对音符后播放。'+(result.ocrFail?'（OCR 库未加载成功，使用五线谱估算结果）':''));
+    }).catch(function(error){say('识别失败：'+(error&&error.message||error)+'。首次使用需联网加载识别组件。');});
+  });
+})();
+</script>
+
 <script>if("serviceWorker" in navigator && location.protocol==="https:"){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));}</script>
 <footer id="shiguang-footer" style="display:flex;justify-content:center;flex-wrap:wrap;gap:15px;margin:25px 0 18px;font-size:12px;opacity:.85">
       <button id="shareBtn" type="button" style="border:0;background:none;color:inherit;padding:0;cursor:pointer;font:inherit">分享拾光</button>
@@ -4889,7 +5042,7 @@ footer {
     </footer>
 <script id="shiguang-i18n">
 (function(){
-var DICT={"拾光主页": ["拾光主頁", "Shiguang Home", "拾光ホーム", "拾光 홈"], "返回拾光主页": ["返回拾光主頁", "Back to Shiguang home", "拾光ホームへ戻る", "拾光 홈으로 돌아가기"], "分享拾光": ["分享拾光", "Share Shiguang", "拾光を共有", "拾光 공유"], "作者 X": ["作者 X", "Author on X", "作者 X", "작성자 X"], "Telegram 频道": ["Telegram 頻道", "Telegram Channel", "Telegram チャンネル", "Telegram 채널"], "语言": ["語言", "Language", "言語", "언어"], "清空": ["清空", "Clear", "クリア", "지우기"], "暂停": ["暫停", "Pause", "一時停止", "일시정지"], "停止": ["停止", "Stop", "停止", "정지"], "播放": ["播放", "Play", "再生", "재생"], "复制": ["複製", "Copy", "コピー", "복사"], "导出 PNG": ["匯出 PNG", "Export PNG", "PNGを書き出す", "PNG 내보내기"], "下载 TXT": ["下載 TXT", "Download TXT", "TXTをダウンロード", "TXT 다운로드"], "链接已复制": ["連結已複製", "Link copied", "リンクをコピーしました", "링크가 복사되었습니다"], "拼音唱词实验室": ["拼音唱詞實驗室", "Pinyin Singing Lab", "ピンイン歌唱ラボ", "병음 노래 연구실"], "拼音唱词实验室 v11 · 连唱与变调修复": ["拼音唱詞實驗室 v12", "Pinyin Singing Lab v12", "ピンイン歌唱ラボ v12", "병음 노래 연구실 v12"], "拼音唱词实验室 v12": ["拼音唱詞實驗室 v12", "Pinyin Singing Lab v12", "ピンイン歌唱ラボ v12", "병음 노래 연구실 v12"], "离线 Web Audio 共振峰歌声合成 · 中文拼音 / English ARPAbet 双语 · 自录人声变调嵌入": ["離線 Web Audio 共振峰歌聲合成 · 中文拼音 / English ARPAbet 雙語 · 自錄人聲變調嵌入", "Offline Web Audio formant singing synthesis · Chinese pinyin / English ARPAbet · your recorded voice, pitch-shifted", "オフライン Web Audio フォルマント歌声合成 · 中国語ピンイン / English ARPAbet · 録音した声のピッチ変換", "오프라인 Web Audio 포먼트 노래 합성 · 중국어 병음 / English ARPAbet · 녹음한 목소리 음정 변환"], "100% 离线": ["100% 離線", "100% Offline", "100% オフライン", "100% 오프라인"], "歌声引擎": ["歌聲引擎", "Singing engine", "歌声エンジン", "노래 엔진"], "即时可用：声母噪声 + 三共振峰 (F1/F2/F3) 元音过渡": ["即時可用：聲母噪聲 + 三共振峰 (F1/F2/F3) 元音過渡", "Ready now: initial noise + three-formant (F1/F2/F3) vowel transitions", "すぐ使える：声母ノイズ + 3フォルマント (F1/F2/F3) 母音遷移", "즉시 사용: 성모 노이즈 + 3포먼트 (F1/F2/F3) 모음 전이"], "共振峰电子歌声": ["共振峰電子歌聲", "Formant electronic voice", "フォルマント電子歌声", "포먼트 전자 노래"], "人声采样模式": ["人聲取樣模式", "Voice sample mode", "音声サンプルモード", "음성 샘플 모드"], "经典共振峰 (v6)": ["經典共振峰 (v6)", "Classic formant (v6)", "クラシック・フォルマント (v6)", "클래식 포먼트 (v6)"], "微神经过渡 (v7)": ["微神經過渡 (v7)", "Micro-neural transition (v7)", "マイクロニューラル遷移 (v7)", "마이크로 신경 전이 (v7)"], "谐波+噪声声码器 (v8)": ["諧波+噪聲聲碼器 (v8)", "Harmonic+noise vocoder (v8)", "ハーモニック+ノイズ・ボコーダー (v8)", "하모닉+노이즈 보코더 (v8)"], "声码器 0.73 KB + MLP 7.0 KB · 40谐波+24噪声 · ±4上下文": ["聲碼器 0.73 KB + MLP 7.0 KB · 40諧波+24噪聲 · ±4上下文", "Vocoder 0.73 KB + MLP 7.0 KB · 40 harmonics + 24 noise · ±4 context", "ボコーダー 0.73 KB + MLP 7.0 KB · 40ハーモニック+24ノイズ · ±4文脈", "보코더 0.73 KB + MLP 7.0 KB · 하모닉 40 + 노이즈 24 · ±4 문맥"], "录制基准元音 (啊/啦)": ["錄製基準元音 (啊/啦)", "Record a reference vowel (ah/la)", "基準母音を録音 (あ/ら)", "기준 모음 녹음 (아/라)"], "基准音高": ["基準音高", "Reference pitch", "基準ピッチ", "기준 음높이"], "C3 (低男声)": ["C3 (低男聲)", "C3 (low male)", "C3 (低い男性)", "C3 (낮은 남성)"], "C4 (中央 C)": ["C4 (中央 C)", "C4 (middle C)", "C4 (中央 C)", "C4 (가운데 C)"], "C5 (高女声)": ["C5 (高女聲)", "C5 (high female)", "C5 (高い女性)", "C5 (높은 여성)"], "上传拼音音频": ["上傳拼音音訊", "Upload pinyin audio", "ピンイン音声をアップロード", "병음 오디오 업로드"], "试听基准音": ["試聽基準音", "Preview reference", "基準音を試聴", "기준음 미리듣기"], "尚未录制或上传人声。录制 1–2 秒稳定元音（如 “啊”），或上传": ["尚未錄製或上傳人聲。錄製 1–2 秒穩定元音（如「啊」），或上傳", "No voice recorded or uploaded yet. Record 1–2 seconds of a steady vowel (like “ah”), or upload", "まだ録音・アップロードされていません。1–2秒の安定した母音（「あ」など）を録音するか、アップロードしてください", "아직 녹음하거나 업로드한 목소리가 없습니다. 1–2초의 안정된 모음(예: “아”)을 녹음하거나 업로드하세요"], "等拼音命名的音频文件即可按简谱变调演唱。": ["等拼音命名的音訊檔案即可按簡譜變調演唱。", "and other pinyin-named audio files to sing along the notation with pitch shifting.", "などピンイン名の音声ファイルで、数字譜に合わせてピッチ変換して歌えます。", "등 병음 이름의 오디오 파일로 숫자 악보에 맞춰 음정을 바꿔 노래할 수 있습니다."], "中文拼音": ["中文拼音", "Chinese pinyin", "中国語ピンイン", "중국어 병음"], "English 音素": ["English 音素", "English phonemes", "English 音素", "English 음소"], "中文声母 + 三共振峰元音过渡": ["中文聲母 + 三共振峰元音過渡", "Chinese initials + three-formant vowel transitions", "中国語声母 + 3フォルマント母音遷移", "중국어 성모 + 3포먼트 모음 전이"], "示范曲": ["示範曲", "Demo songs", "デモ曲", "데모곡"], "恭喜恭喜": ["恭喜恭喜", "Gong Xi Gong Xi", "恭喜恭喜", "공시공시"], "茉莉花": ["茉莉花", "Jasmine Flower", "茉莉花", "모리화"], "待机": ["待機", "Standby", "待機", "대기"], "播放唱词": ["播放唱詞", "Play lyrics", "歌詞を再生", "가사 재생"], "继续": ["繼續", "Resume", "再開", "계속"], "连唱 (Legato)": ["連唱 (Legato)", "Legato", "レガート (Legato)", "레가토 (Legato)"], "启用伴奏": ["啟用伴奏", "Enable accompaniment", "伴奏を有効化", "반주 켜기"], "导出 WAV": ["匯出 WAV", "Export WAV", "WAVを書き出す", "WAV 내보내기"], "导出统一词谱 JSON": ["匯出統一詞譜 JSON", "Export unified score JSON", "統一楽譜 JSON を書き出す", "통합 악보 JSON 내보내기"], "导入统一词谱 JSON": ["匯入統一詞譜 JSON", "Import unified score JSON", "統一楽譜 JSON を読み込む", "통합 악보 JSON 가져오기"], "导出词谱 TXT": ["匯出詞譜 TXT", "Export score TXT", "楽譜 TXT を書き出す", "악보 TXT 내보내기"], "点击下方音符卡片可单独试唱": ["點擊下方音符卡片可單獨試唱", "Tap a note card below to hear it alone", "下の音符カードをタップすると単独で試聴できます", "아래 음표 카드를 누르면 단독으로 들어볼 수 있습니다"], "速度 BPM": ["速度 BPM", "Tempo BPM", "テンポ BPM", "속도 BPM"], "颤音": ["顫音", "Vibrato", "ビブラート", "비브라토"], "连贯度": ["連貫度", "Legato amount", "レガート量", "연결 정도"], "混响": ["混響", "Reverb", "リバーブ", "리버브"], "变调": ["變調", "Transpose", "移調", "조옮김"], "对齐预览": ["對齊預覽", "Alignment preview", "配置プレビュー", "정렬 미리보기"], "逐音符同步高亮 ·": ["逐音符同步高亮 ·", "Note-by-note highlighting ·", "音符ごとにハイライト ·", "음표별 하이라이트 ·"], "休止 ·": ["休止 ·", "rest ·", "休止 ·", "쉼표 ·"], "延音": ["延音", "sustain", "延音", "연장음"], "自定义拼音与简谱": ["自訂拼音與簡譜", "Custom pinyin & notation", "カスタムピンインと数字譜", "사용자 병음과 숫자 악보"], "空格分隔，1 个拼音对应 1 个音符": ["空格分隔，1 個拼音對應 1 個音符", "Space-separated, 1 pinyin per note", "スペース区切り、1ピンイン＝1音符", "공백 구분, 병음 1개 = 음표 1개"], "唱词 (拼音 / 内置常用汉字)": ["唱詞 (拼音 / 內置常用漢字)", "Lyrics (pinyin / built-in common characters)", "歌詞 (ピンイン / 内蔵常用漢字)", "가사 (병음 / 내장 상용 한자)"], "简谱 / 直贴两行对照谱 (": ["簡譜 / 直貼兩行對照譜 (", "Notation / paste a two-line score (", "数字譜 / 2行対照譜を貼り付け (", "숫자 악보 / 두 줄 대조 악보 붙여넣기 ("], "填入两行对照示例": ["填入兩行對照示例", "Fill two-line example", "2行対照の例を入力", "두 줄 대조 예시 채우기"], "内置示范曲汉字已自动映射拼音；输入未收录的自定义汉字时，请直接用空格分隔拼音输入（如": ["內置示範曲漢字已自動映射拼音；輸入未收錄的自訂漢字時，請直接用空格分隔拼音輸入（如", "Built-in demo characters map to pinyin automatically; for characters not included, type space-separated pinyin (e.g.", "内蔵デモ曲の漢字は自動でピンインに対応します。未収録の漢字はスペース区切りのピンインで入力してください（例：", "내장 데모곡 한자는 병음으로 자동 변환됩니다. 없는 한자는 공백으로 구분한 병음으로 입력하세요 (예:"], "），无需联网加载字典。": ["），無需聯網載入字典。", ") — no online dictionary needed.", "）。オンライン辞書は不要です。", ") — 온라인 사전이 필요 없습니다."], "清空歌词": ["清空歌詞", "Clear lyrics", "歌詞をクリア", "가사 지우기"], "例如: hao yi duo mei li de mo li hua -": ["例如: hao yi duo mei li de mo li hua -", "e.g. hao yi duo mei li de mo li hua -", "例: hao yi duo mei li de mo li hua -", "예: hao yi duo mei li de mo li hua -"], "A/B/C 切换合成内核": ["A/B/C 切換合成內核", "A/B/C synthesis core switch", "A/B/C 合成コア切替", "A/B/C 합성 코어 전환"], "内置示范曲": ["內置示範曲", "Built-in demo songs", "内蔵デモ曲", "내장 데모곡"], "切换歌声引擎": ["切換歌聲引擎", "Switch singing engine", "歌声エンジン切替", "노래 엔진 전환"], "切换深色或浅色主题": ["切換深色或淺色主題", "Toggle dark/light theme", "ダーク/ライトテーマ切替", "다크/라이트 테마 전환"], "切换演唱语言": ["切換演唱語言", "Switch singing language", "歌唱言語切替", "노래 언어 전환"], "变调半音": ["變調半音", "Transpose semitones", "移調（半音）", "조옮김 반음"], "唱词与简谱对齐预览": ["唱詞與簡譜對齊預覽", "Lyrics/notation alignment preview", "歌詞と数字譜の配置プレビュー", "가사와 숫자 악보 정렬 미리보기"], "实时音频波形": ["即時音訊波形", "Live audio waveform", "リアルタイム音声波形", "실시간 오디오 파형"], "已载入的人声采样": ["已載入的人聲取樣", "Loaded voice sample", "読み込み済み音声サンプル", "불러온 음성 샘플"], "播放控制与曲库": ["播放控制與曲庫", "Playback controls", "再生コントロール", "재생 컨트롤"], "歌声合成引擎": ["歌聲合成引擎", "Singing synthesis engine", "歌声合成エンジン", "노래 합성 엔진"], "混响强度": ["混響強度", "Reverb amount", "リバーブ量", "리버브 강도"], "自定义唱词与简谱编辑": ["自訂唱詞與簡譜編輯", "Custom lyrics & notation editor", "カスタム歌詞と数字譜エディタ", "사용자 가사와 숫자 악보 편집"], "连唱连贯度": ["連唱連貫度", "Legato amount", "レガート量", "레가토 정도"], "颤音强度": ["顫音強度", "Vibrato amount", "ビブラート量", "비브라토 강도"], "上传按拼音命名的音频，例如 mo.wav, li.wav, hua.mp3": ["上傳按拼音命名的音訊，例如 mo.wav, li.wav, hua.mp3", "Upload pinyin-named audio, e.g. mo.wav, li.wav, hua.mp3", "ピンイン名の音声をアップロード（例 mo.wav, li.wav, hua.mp3）", "병음 이름 오디오 업로드 (예: mo.wav, li.wav, hua.mp3)"], "使用 OfflineAudioContext 离线快速导出 44.1kHz 16-bit WAV 音频": ["使用 OfflineAudioContext 離線快速匯出 44.1kHz 16-bit WAV 音訊", "Export 44.1kHz 16-bit WAV offline via OfflineAudioContext", "OfflineAudioContext で 44.1kHz 16-bit WAV をオフライン書き出し", "OfflineAudioContext로 44.1kHz 16-bit WAV 오프라인 내보내기"], "使用专属上传音频": ["使用專屬上傳音訊", "Use your uploaded audio", "アップロード音声を使用", "업로드한 오디오 사용"], "切换主题": ["切換主題", "Toggle theme", "テーマ切替", "테마 전환"], "导出可与音乐盒互通的统一词谱 JSON": ["匯出可與音樂盒互通的統一詞譜 JSON", "Export unified score JSON compatible with the Music Box", "ミュージックボックスと互換の統一楽譜 JSON を書き出す", "뮤직박스와 호환되는 통합 악보 JSON 내보내기"], "导出对齐后的歌词、拼音与简谱文本": ["匯出對齊後的歌詞、拼音與簡譜文字", "Export aligned lyrics, pinyin and notation text", "配置済み歌詞・ピンイン・数字譜テキストを書き出す", "정렬된 가사·병음·숫자 악보 텍스트 내보내기"], "开启后同一乐句内不断气、平滑滑音、频谱交叉渐变": ["開啟後同一樂句內不斷氣、平滑滑音、頻譜交叉漸變", "When on, phrases flow without breaks, with smooth glides and spectral crossfades", "オンにするとフレーズ内が途切れず、滑らかなグライドとスペクトル・クロスフェードになります", "켜면 한 프레이즈 안에서 끊기지 않고 부드럽게 이어집니다"], "无外部依赖，断网可用": ["無外部依賴，斷網可用", "No external dependencies; works offline", "外部依存なし、オフライン可", "외부 의존성 없음, 오프라인 가능"], "暂停或从当前位置继续演唱": ["暫停或從目前位置繼續演唱", "Pause or resume singing from here", "一時停止、または現在位置から再開", "일시정지하거나 현재 위치에서 계속 노래"], "正在演唱": ["正在演唱", "Singing", "歌唱中", "노래 중"], "已暂停": ["已暫停", "Paused", "一時停止中", "일시정지됨"], "已停止": ["已停止", "Stopped", "停止しました", "정지됨"], "直接把两行对照谱（简谱行 + 歌词行，支持": ["直接把兩行對照譜（簡譜行 + 歌詞行，支援", "Paste a two-line score (notation line + lyric line, supports", "2行対照譜（数字譜行 + 歌詞行、対応：", "두 줄 대조 악보(숫자 악보 줄 + 가사 줄, 지원:"], "）粘进简谱框就能直接唱；未收录汉字请改用空格分隔拼音。": ["）貼進簡譜框就能直接唱；未收錄漢字請改用空格分隔拼音。", ") into the notation box and sing right away; for characters not included, use space-separated pinyin.", "）を数字譜欄に貼り付ければすぐ歌えます。未収録漢字はスペース区切りピンインで。", ")를 숫자 악보 칸에 붙여넣으면 바로 노래할 수 있습니다. 없는 한자는 공백 구분 병음으로 입력하세요."], "演唱完成": ["演唱完成", "Finished", "歌唱完了", "노래 완료"]}, PAT=[["^(\\d+) 个唱音 · 1=(\\S+)$", ["$1 個唱音 · 1=$2", "$1 sung notes · 1=$2", "$1 唱音 · 1=$2", "노래 음 $1개 · 1=$2"]], ["^(\\d+) (?:词|音)$", ["$1 詞/音", "$1 words/notes", "$1 語/音", "$1 단어/음"]], ["^(\\d+) 个音符(.*)$", ["$1 個音符$2", "$1 notes$2", "$1 音符$2", "음표 $1개$2"]]];
+var DICT={"拾光主页": ["拾光主頁", "Shiguang Home", "拾光ホーム", "拾光 홈"], "返回拾光主页": ["返回拾光主頁", "Back to Shiguang home", "拾光ホームへ戻る", "拾光 홈으로 돌아가기"], "分享拾光": ["分享拾光", "Share Shiguang", "拾光を共有", "拾光 공유"], "作者 X": ["作者 X", "Author on X", "作者 X", "작성자 X"], "Telegram 频道": ["Telegram 頻道", "Telegram Channel", "Telegram チャンネル", "Telegram 채널"], "语言": ["語言", "Language", "言語", "언어"], "清空": ["清空", "Clear", "クリア", "지우기"], "暂停": ["暫停", "Pause", "一時停止", "일시정지"], "停止": ["停止", "Stop", "停止", "정지"], "播放": ["播放", "Play", "再生", "재생"], "复制": ["複製", "Copy", "コピー", "복사"], "导出 PNG": ["匯出 PNG", "Export PNG", "PNGを書き出す", "PNG 내보내기"], "下载 TXT": ["下載 TXT", "Download TXT", "TXTをダウンロード", "TXT 다운로드"], "链接已复制": ["連結已複製", "Link copied", "リンクをコピーしました", "링크가 복사되었습니다"], "拼音唱词实验室": ["拼音唱詞實驗室", "Pinyin Singing Lab", "ピンイン歌唱ラボ", "병음 노래 연구실"], "拼音唱词实验室 v11 · 连唱与变调修复": ["拼音唱詞實驗室 v12", "Pinyin Singing Lab v12", "ピンイン歌唱ラボ v12", "병음 노래 연구실 v12"], "拼音唱词实验室 v12": ["拼音唱詞實驗室 v12", "Pinyin Singing Lab v12", "ピンイン歌唱ラボ v12", "병음 노래 연구실 v12"], "离线 Web Audio 共振峰歌声合成 · 中文拼音 / English ARPAbet 双语 · 自录人声变调嵌入": ["離線 Web Audio 共振峰歌聲合成 · 中文拼音 / English ARPAbet 雙語 · 自錄人聲變調嵌入", "Offline Web Audio formant singing synthesis · Chinese pinyin / English ARPAbet · your recorded voice, pitch-shifted", "オフライン Web Audio フォルマント歌声合成 · 中国語ピンイン / English ARPAbet · 録音した声のピッチ変換", "오프라인 Web Audio 포먼트 노래 합성 · 중국어 병음 / English ARPAbet · 녹음한 목소리 음정 변환"], "100% 离线": ["100% 離線", "100% Offline", "100% オフライン", "100% 오프라인"], "歌声引擎": ["歌聲引擎", "Singing engine", "歌声エンジン", "노래 엔진"], "即时可用：声母噪声 + 三共振峰 (F1/F2/F3) 元音过渡": ["即時可用：聲母噪聲 + 三共振峰 (F1/F2/F3) 元音過渡", "Ready now: initial noise + three-formant (F1/F2/F3) vowel transitions", "すぐ使える：声母ノイズ + 3フォルマント (F1/F2/F3) 母音遷移", "즉시 사용: 성모 노이즈 + 3포먼트 (F1/F2/F3) 모음 전이"], "共振峰电子歌声": ["共振峰電子歌聲", "Formant electronic voice", "フォルマント電子歌声", "포먼트 전자 노래"], "人声采样模式": ["人聲取樣模式", "Voice sample mode", "音声サンプルモード", "음성 샘플 모드"], "经典共振峰 (v6)": ["經典共振峰 (v6)", "Classic formant (v6)", "クラシック・フォルマント (v6)", "클래식 포먼트 (v6)"], "微神经过渡 (v7)": ["微神經過渡 (v7)", "Micro-neural transition (v7)", "マイクロニューラル遷移 (v7)", "마이크로 신경 전이 (v7)"], "谐波+噪声声码器 (v8)": ["諧波+噪聲聲碼器 (v8)", "Harmonic+noise vocoder (v8)", "ハーモニック+ノイズ・ボコーダー (v8)", "하모닉+노이즈 보코더 (v8)"], "声码器 0.73 KB + MLP 7.0 KB · 40谐波+24噪声 · ±4上下文": ["聲碼器 0.73 KB + MLP 7.0 KB · 40諧波+24噪聲 · ±4上下文", "Vocoder 0.73 KB + MLP 7.0 KB · 40 harmonics + 24 noise · ±4 context", "ボコーダー 0.73 KB + MLP 7.0 KB · 40ハーモニック+24ノイズ · ±4文脈", "보코더 0.73 KB + MLP 7.0 KB · 하모닉 40 + 노이즈 24 · ±4 문맥"], "录制基准元音 (啊/啦)": ["錄製基準元音 (啊/啦)", "Record a reference vowel (ah/la)", "基準母音を録音 (あ/ら)", "기준 모음 녹음 (아/라)"], "基准音高": ["基準音高", "Reference pitch", "基準ピッチ", "기준 음높이"], "C3 (低男声)": ["C3 (低男聲)", "C3 (low male)", "C3 (低い男性)", "C3 (낮은 남성)"], "C4 (中央 C)": ["C4 (中央 C)", "C4 (middle C)", "C4 (中央 C)", "C4 (가운데 C)"], "C5 (高女声)": ["C5 (高女聲)", "C5 (high female)", "C5 (高い女性)", "C5 (높은 여성)"], "上传拼音音频": ["上傳拼音音訊", "Upload pinyin audio", "ピンイン音声をアップロード", "병음 오디오 업로드"], "试听基准音": ["試聽基準音", "Preview reference", "基準音を試聴", "기준음 미리듣기"], "尚未录制或上传人声。录制 1–2 秒稳定元音（如 “啊”），或上传": ["尚未錄製或上傳人聲。錄製 1–2 秒穩定元音（如「啊」），或上傳", "No voice recorded or uploaded yet. Record 1–2 seconds of a steady vowel (like “ah”), or upload", "まだ録音・アップロードされていません。1–2秒の安定した母音（「あ」など）を録音するか、アップロードしてください", "아직 녹음하거나 업로드한 목소리가 없습니다. 1–2초의 안정된 모음(예: “아”)을 녹음하거나 업로드하세요"], "等拼音命名的音频文件即可按简谱变调演唱。": ["等拼音命名的音訊檔案即可按簡譜變調演唱。", "and other pinyin-named audio files to sing along the notation with pitch shifting.", "などピンイン名の音声ファイルで、数字譜に合わせてピッチ変換して歌えます。", "등 병음 이름의 오디오 파일로 숫자 악보에 맞춰 음정을 바꿔 노래할 수 있습니다."], "中文拼音": ["中文拼音", "Chinese pinyin", "中国語ピンイン", "중국어 병음"], "English 音素": ["English 音素", "English phonemes", "English 音素", "English 음소"], "中文声母 + 三共振峰元音过渡": ["中文聲母 + 三共振峰元音過渡", "Chinese initials + three-formant vowel transitions", "中国語声母 + 3フォルマント母音遷移", "중국어 성모 + 3포먼트 모음 전이"], "示范曲": ["示範曲", "Demo songs", "デモ曲", "데모곡"], "恭喜恭喜": ["恭喜恭喜", "Gong Xi Gong Xi", "恭喜恭喜", "공시공시"], "茉莉花": ["茉莉花", "Jasmine Flower", "茉莉花", "모리화"], "待机": ["待機", "Standby", "待機", "대기"], "播放唱词": ["播放唱詞", "Play lyrics", "歌詞を再生", "가사 재생"], "继续": ["繼續", "Resume", "再開", "계속"], "连唱 (Legato)": ["連唱 (Legato)", "Legato", "レガート (Legato)", "레가토 (Legato)"], "启用伴奏": ["啟用伴奏", "Enable accompaniment", "伴奏を有効化", "반주 켜기"], "导出 WAV": ["匯出 WAV", "Export WAV", "WAVを書き出す", "WAV 내보내기"], "导出统一词谱 JSON": ["匯出統一詞譜 JSON", "Export unified score JSON", "統一楽譜 JSON を書き出す", "통합 악보 JSON 내보내기"], "识别乐谱图片/PDF": ["識別樂譜圖片/PDF", "Recognize score image/PDF", "楽譜画像/PDFを認識", "악보 이미지/PDF 인식"], "支持印刷简谱、清晰五线谱图片或 PDF；首次识别需联网加载识别库。": ["支援印刷簡譜、清晰五線譜圖片或 PDF；首次辨識需連網載入辨識庫。", "Printed numbered notation and clear staff images/PDFs; first use downloads recognition libraries.", "印刷された数字譜や鮮明な五線譜画像/PDFに対応。初回は認識ライブラリを読み込みます。", "인쇄된 숫자 악보와 선명한 오선보 이미지/PDF 지원. 처음에는 인식 라이브러리를 내려받습니다."], "正在分析乐谱…": ["正在分析樂譜…", "Analyzing score…", "楽譜を解析中…", "악보 분석 중…"], "识别完成": ["辨識完成", "Recognition complete", "認識完了", "인식 완료"], "识别失败": ["辨識失敗", "Recognition failed", "認識に失敗しました", "인식 실패"], "导入统一词谱 JSON": ["匯入統一詞譜 JSON", "Import unified score JSON", "統一楽譜 JSON を読み込む", "통합 악보 JSON 가져오기"], "导出词谱 TXT": ["匯出詞譜 TXT", "Export score TXT", "楽譜 TXT を書き出す", "악보 TXT 내보내기"], "点击下方音符卡片可单独试唱": ["點擊下方音符卡片可單獨試唱", "Tap a note card below to hear it alone", "下の音符カードをタップすると単独で試聴できます", "아래 음표 카드를 누르면 단독으로 들어볼 수 있습니다"], "速度 BPM": ["速度 BPM", "Tempo BPM", "テンポ BPM", "속도 BPM"], "颤音": ["顫音", "Vibrato", "ビブラート", "비브라토"], "连贯度": ["連貫度", "Legato amount", "レガート量", "연결 정도"], "混响": ["混響", "Reverb", "リバーブ", "리버브"], "变调": ["變調", "Transpose", "移調", "조옮김"], "对齐预览": ["對齊預覽", "Alignment preview", "配置プレビュー", "정렬 미리보기"], "逐音符同步高亮 ·": ["逐音符同步高亮 ·", "Note-by-note highlighting ·", "音符ごとにハイライト ·", "음표별 하이라이트 ·"], "休止 ·": ["休止 ·", "rest ·", "休止 ·", "쉼표 ·"], "延音": ["延音", "sustain", "延音", "연장음"], "自定义拼音与简谱": ["自訂拼音與簡譜", "Custom pinyin & notation", "カスタムピンインと数字譜", "사용자 병음과 숫자 악보"], "空格分隔，1 个拼音对应 1 个音符": ["空格分隔，1 個拼音對應 1 個音符", "Space-separated, 1 pinyin per note", "スペース区切り、1ピンイン＝1音符", "공백 구분, 병음 1개 = 음표 1개"], "唱词 (拼音 / 内置常用汉字)": ["唱詞 (拼音 / 內置常用漢字)", "Lyrics (pinyin / built-in common characters)", "歌詞 (ピンイン / 内蔵常用漢字)", "가사 (병음 / 내장 상용 한자)"], "简谱 / 直贴两行对照谱 (": ["簡譜 / 直貼兩行對照譜 (", "Notation / paste a two-line score (", "数字譜 / 2行対照譜を貼り付け (", "숫자 악보 / 두 줄 대조 악보 붙여넣기 ("], "填入两行对照示例": ["填入兩行對照示例", "Fill two-line example", "2行対照の例を入力", "두 줄 대조 예시 채우기"], "内置示范曲汉字已自动映射拼音；输入未收录的自定义汉字时，请直接用空格分隔拼音输入（如": ["內置示範曲漢字已自動映射拼音；輸入未收錄的自訂漢字時，請直接用空格分隔拼音輸入（如", "Built-in demo characters map to pinyin automatically; for characters not included, type space-separated pinyin (e.g.", "内蔵デモ曲の漢字は自動でピンインに対応します。未収録の漢字はスペース区切りのピンインで入力してください（例：", "내장 데모곡 한자는 병음으로 자동 변환됩니다. 없는 한자는 공백으로 구분한 병음으로 입력하세요 (예:"], "），无需联网加载字典。": ["），無需聯網載入字典。", ") — no online dictionary needed.", "）。オンライン辞書は不要です。", ") — 온라인 사전이 필요 없습니다."], "清空歌词": ["清空歌詞", "Clear lyrics", "歌詞をクリア", "가사 지우기"], "例如: hao yi duo mei li de mo li hua -": ["例如: hao yi duo mei li de mo li hua -", "e.g. hao yi duo mei li de mo li hua -", "例: hao yi duo mei li de mo li hua -", "예: hao yi duo mei li de mo li hua -"], "A/B/C 切换合成内核": ["A/B/C 切換合成內核", "A/B/C synthesis core switch", "A/B/C 合成コア切替", "A/B/C 합성 코어 전환"], "内置示范曲": ["內置示範曲", "Built-in demo songs", "内蔵デモ曲", "내장 데모곡"], "切换歌声引擎": ["切換歌聲引擎", "Switch singing engine", "歌声エンジン切替", "노래 엔진 전환"], "切换深色或浅色主题": ["切換深色或淺色主題", "Toggle dark/light theme", "ダーク/ライトテーマ切替", "다크/라이트 테마 전환"], "切换演唱语言": ["切換演唱語言", "Switch singing language", "歌唱言語切替", "노래 언어 전환"], "变调半音": ["變調半音", "Transpose semitones", "移調（半音）", "조옮김 반음"], "唱词与简谱对齐预览": ["唱詞與簡譜對齊預覽", "Lyrics/notation alignment preview", "歌詞と数字譜の配置プレビュー", "가사와 숫자 악보 정렬 미리보기"], "实时音频波形": ["即時音訊波形", "Live audio waveform", "リアルタイム音声波形", "실시간 오디오 파형"], "已载入的人声采样": ["已載入的人聲取樣", "Loaded voice sample", "読み込み済み音声サンプル", "불러온 음성 샘플"], "播放控制与曲库": ["播放控制與曲庫", "Playback controls", "再生コントロール", "재생 컨트롤"], "歌声合成引擎": ["歌聲合成引擎", "Singing synthesis engine", "歌声合成エンジン", "노래 합성 엔진"], "混响强度": ["混響強度", "Reverb amount", "リバーブ量", "리버브 강도"], "自定义唱词与简谱编辑": ["自訂唱詞與簡譜編輯", "Custom lyrics & notation editor", "カスタム歌詞と数字譜エディタ", "사용자 가사와 숫자 악보 편집"], "连唱连贯度": ["連唱連貫度", "Legato amount", "レガート量", "레가토 정도"], "颤音强度": ["顫音強度", "Vibrato amount", "ビブラート量", "비브라토 강도"], "上传按拼音命名的音频，例如 mo.wav, li.wav, hua.mp3": ["上傳按拼音命名的音訊，例如 mo.wav, li.wav, hua.mp3", "Upload pinyin-named audio, e.g. mo.wav, li.wav, hua.mp3", "ピンイン名の音声をアップロード（例 mo.wav, li.wav, hua.mp3）", "병음 이름 오디오 업로드 (예: mo.wav, li.wav, hua.mp3)"], "使用 OfflineAudioContext 离线快速导出 44.1kHz 16-bit WAV 音频": ["使用 OfflineAudioContext 離線快速匯出 44.1kHz 16-bit WAV 音訊", "Export 44.1kHz 16-bit WAV offline via OfflineAudioContext", "OfflineAudioContext で 44.1kHz 16-bit WAV をオフライン書き出し", "OfflineAudioContext로 44.1kHz 16-bit WAV 오프라인 내보내기"], "使用专属上传音频": ["使用專屬上傳音訊", "Use your uploaded audio", "アップロード音声を使用", "업로드한 오디오 사용"], "切换主题": ["切換主題", "Toggle theme", "テーマ切替", "테마 전환"], "导出可与音乐盒互通的统一词谱 JSON": ["匯出可與音樂盒互通的統一詞譜 JSON", "Export unified score JSON compatible with the Music Box", "ミュージックボックスと互換の統一楽譜 JSON を書き出す", "뮤직박스와 호환되는 통합 악보 JSON 내보내기"], "导出对齐后的歌词、拼音与简谱文本": ["匯出對齊後的歌詞、拼音與簡譜文字", "Export aligned lyrics, pinyin and notation text", "配置済み歌詞・ピンイン・数字譜テキストを書き出す", "정렬된 가사·병음·숫자 악보 텍스트 내보내기"], "开启后同一乐句内不断气、平滑滑音、频谱交叉渐变": ["開啟後同一樂句內不斷氣、平滑滑音、頻譜交叉漸變", "When on, phrases flow without breaks, with smooth glides and spectral crossfades", "オンにするとフレーズ内が途切れず、滑らかなグライドとスペクトル・クロスフェードになります", "켜면 한 프레이즈 안에서 끊기지 않고 부드럽게 이어집니다"], "无外部依赖，断网可用": ["無外部依賴，斷網可用", "No external dependencies; works offline", "外部依存なし、オフライン可", "외부 의존성 없음, 오프라인 가능"], "暂停或从当前位置继续演唱": ["暫停或從目前位置繼續演唱", "Pause or resume singing from here", "一時停止、または現在位置から再開", "일시정지하거나 현재 위치에서 계속 노래"], "正在演唱": ["正在演唱", "Singing", "歌唱中", "노래 중"], "已暂停": ["已暫停", "Paused", "一時停止中", "일시정지됨"], "已停止": ["已停止", "Stopped", "停止しました", "정지됨"], "直接把两行对照谱（简谱行 + 歌词行，支持": ["直接把兩行對照譜（簡譜行 + 歌詞行，支援", "Paste a two-line score (notation line + lyric line, supports", "2行対照譜（数字譜行 + 歌詞行、対応：", "두 줄 대조 악보(숫자 악보 줄 + 가사 줄, 지원:"], "）粘进简谱框就能直接唱；未收录汉字请改用空格分隔拼音。": ["）貼進簡譜框就能直接唱；未收錄漢字請改用空格分隔拼音。", ") into the notation box and sing right away; for characters not included, use space-separated pinyin.", "）を数字譜欄に貼り付ければすぐ歌えます。未収録漢字はスペース区切りピンインで。", ")를 숫자 악보 칸에 붙여넣으면 바로 노래할 수 있습니다. 없는 한자는 공백 구분 병음으로 입력하세요."], "演唱完成": ["演唱完成", "Finished", "歌唱完了", "노래 완료"]}, PAT=[["^(\\d+) 个唱音 · 1=(\\S+)$", ["$1 個唱音 · 1=$2", "$1 sung notes · 1=$2", "$1 唱音 · 1=$2", "노래 음 $1개 · 1=$2"]], ["^(\\d+) (?:词|音)$", ["$1 詞/音", "$1 words/notes", "$1 語/音", "$1 단어/음"]], ["^(\\d+) 个音符(.*)$", ["$1 個音符$2", "$1 notes$2", "$1 音符$2", "음표 $1개$2"]]];
 var LANGS=["zh-CN","zh-TW","en","ja","ko"], IDX={"zh-TW":0,"en":1,"ja":2,"ko":3};
 var lang="zh-CN";
 try{var s=localStorage.getItem("shiguang-language");if(s&&LANGS.indexOf(s)>=0)lang=s;}catch(e){}
