@@ -1226,7 +1226,7 @@ footer {
             <span>速度 BPM</span>
             <span class="slider-val" id="bpmVal">92</span>
           </div>
-          <input id="bpmSlider" type="range" min="50" max="160" step="2" value="92" aria-label="速度 BPM" />
+          <input id="bpmSlider" type="range" min="50" max="300" step="2" value="92" aria-label="速度 BPM" />
         </div>
         <div class="slider-box">
           <div class="slider-label">
@@ -4805,7 +4805,7 @@ footer {
           if (state.status === 'playing' || state.status === 'paused') stopPlayback();
           document.getElementById('melodyInput').value = melody;
           document.getElementById('lyricsInput').value = Array.isArray(score.lyrics) ? score.lyrics.join(' ') : '';
-          state.bpm = Math.max(50, Math.min(160, Math.round(score.bpm || state.bpm)));
+          state.bpm = Math.max(50, Math.min(300, Math.round(score.bpm || state.bpm)));
           document.getElementById('bpmSlider').value = String(state.bpm);
           document.getElementById('bpmVal').textContent = String(state.bpm);
           rebuildAlignment();
