@@ -131,6 +131,9 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      margin-left: auto;
     }
 
     a.home-link {
@@ -5434,9 +5437,11 @@ function walk(node){
 }
 var sel=document.createElement("select");
 sel.id="shiguang-lang"; sel.setAttribute("aria-label","Language");
-sel.style.cssText="position:fixed;top:10px;right:10px;z-index:999;max-width:132px;border:1px solid rgba(128,128,128,.5);border-radius:999px;padding:7px 28px 7px 11px;background:Canvas;color:CanvasText;font:inherit;font-size:12px";
+sel.style.cssText="min-height:34px;max-width:132px;border:1px solid rgba(128,128,128,.5);border-radius:999px;padding:7px 28px 7px 11px;background:Canvas;color:CanvasText;font:inherit;font-size:12px";
 [["zh-CN","简体中文"],["en","English"],["zh-TW","繁體中文"],["ja","日本語"],["ko","한국어"]].forEach(function(o){var op=document.createElement("option");op.value=o[0];op.textContent=o[1];sel.appendChild(op);});
-document.body.appendChild(sel);
+var actions=document.querySelector(".topbar-actions");
+if(actions)actions.appendChild(sel);
+else{sel.style.cssText+=";position:fixed;top:10px;right:10px;z-index:999";document.body.appendChild(sel);}
 function apply(){
   document.documentElement.lang=lang; sel.value=lang;
   var tv=lang==="zh-CN"?origTitle:tr(origTitle); if(tv)document.title=tv;
