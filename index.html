@@ -1015,6 +1015,9 @@
             <span id="exportWavLabel">导出 WAV</span>
           </button>
 
+          <button id="exportScoreJsonBtn" type="button" class="btn-outlined" title="导出可与音乐盒互通的统一词谱 JSON">导出统一词谱 JSON</button>
+          <label class="btn-outlined" for="importScoreJsonFile" style="display:inline-flex;align-items:center;cursor:pointer;">导入统一词谱 JSON</label>
+          <input id="importScoreJsonFile" type="file" accept=".json,application/json" hidden />
           <button id="exportTxtBtn" type="button" class="btn-outlined" title="导出对齐后的歌词、拼音与简谱文本">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -1131,6 +1134,7 @@
   </main>
 
   <script src="vendor/pinyin-pro.js"></script>
+  <script src="./score-format.js"></script>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
@@ -4553,6 +4557,74 @@
 
       document.getElementById('exportWavBtn').addEventListener('click', exportWav);
       document.getElementById('exportTxtBtn').addEventListener('click', exportLyricsTxt);
+
+      document.getElementById('exportScoreJsonBtn').addEventListener('click', () => {
+        rebuildAlignment();
+        if (!state.parsedUnits.length) {
+          showToast('请先输入唱词和简谱');
+          return;
+        }
+        if (!window.NovskyScoreFormat) {
+          showToast('统一词谱模块未加载，请刷新页面后重试');
+          return;
+        }
+        const units = state.parsedUnits;
+        const score = window.NovskyScoreFormat.create({
+          title: getExportBaseName(),
+          bpm: state.bpm,
+          meter: '4/4',
+          lyrics: units.map((u) => u.type === 'rest' ? '0' : (u.type === 'hold' ? '-' : (u.hanzi || u.py || u.display || ''))),
+          source: { app: 'pinyin-singing-lab', format: 'aligned-lyrics-and-jianpu' },
+          notes: units.map((u, index) => ({
+            type: u.type === 'hold' ? 'hold' : (u.type === 'rest' ? 'rest' : 'note'),
+            degree: u.degree == null ? null : u.degree,
+            midi: u.midi == null ? null : u.midi,
+            slurToMidi: u.slurToMidi == null ? null : u.slurToMidi,
+            durationBeats: u.durationBeats || 1,
+            lyricIndex: index,
+            sourceToken: u.jianpu || ''
+          }))
+        });
+        const blob = new Blob([window.NovskyScoreFormat.serialize(score)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = (score.title || 'score') + '.novsky-score.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('统一词谱 JSON 已导出，可在音乐盒导入');
+      });
+
+      document.getElementById('importScoreJsonFile').addEventListener('change', async (event) => {
+        const file = event.target.files && event.target.files[0];
+        if (!file) return;
+        if (file.size > 1024 * 1024) {
+          showToast('文件超过 1 MB，无法导入');
+          event.target.value = '';
+          return;
+        }
+        try {
+          const raw = await file.text();
+          const score = window.NovskyScoreFormat.parse(raw);
+          const tokens = window.NovskyScoreFormat.toPinyinTokens(score);
+          const melody = tokens.map((token) => token.raw || (token.type === 'rest' ? '0' : (token.type === 'hold' ? '-' : String(token.degree || '')))).join(' ');
+          if (!melody.trim()) throw new Error('词谱中没有可导入的音符');
+          if (state.status === 'playing' || state.status === 'paused') stopPlayback();
+          document.getElementById('melodyInput').value = melody;
+          document.getElementById('lyricsInput').value = Array.isArray(score.lyrics) ? score.lyrics.join(' ') : '';
+          state.bpm = Math.max(50, Math.min(160, Math.round(score.bpm || state.bpm)));
+          document.getElementById('bpmSlider').value = String(state.bpm);
+          document.getElementById('bpmVal').textContent = String(state.bpm);
+          rebuildAlignment();
+          showToast('已导入统一词谱：' + (score.title || file.name));
+        } catch (err) {
+          showToast('导入失败：' + (err && err.message ? err.message : '词谱格式错误'));
+        } finally {
+          event.target.value = '';
+        }
+      });
 
       document.getElementById('legatoToggle').addEventListener('click', (e) => {
         state.legato = !state.legato;
