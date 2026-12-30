@@ -815,7 +815,147 @@
     svg {
       flex-shrink: 0;
     }
-  </style>
+  
+/* Shared compact workspace finish: keep the singing controls and timeline intact. */
+:root {
+  --radius-lg: 18px;
+  --radius-md: 12px;
+}
+body {
+  padding: max(16px, env(safe-area-inset-top, 0px)) 18px max(28px, env(safe-area-inset-bottom, 0px));
+}
+.app {
+  width: min(100%, 1040px);
+  max-width: 1040px;
+  gap: 14px;
+}
+.topbar {
+  padding: 8px 2px 10px;
+  border-bottom: 1px solid var(--outline-subtle);
+}
+.brand-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+}
+.card {
+  padding: 16px;
+  gap: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.055);
+}
+.section-head {
+  gap: 8px 12px;
+}
+.section-title {
+  letter-spacing: -0.01em;
+}
+button,
+.file-upload-label {
+  border-radius: 12px;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.note-chip:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--primary) 62%, transparent);
+  outline-offset: 2px;
+}
+textarea {
+  min-height: 90px;
+}
+#lyricsInput,
+#melodyInput {
+  min-height: 112px;
+}
+.sliders-grid {
+  gap: 10px;
+}
+.slider-box {
+  padding: 9px 11px;
+}
+.chips-stage {
+  gap: 7px;
+  padding: 10px;
+}
+.note-chip {
+  border-radius: 11px;
+}
+#clearLyricsBtn {
+  right: max(14px, calc((100vw - 1040px) / 2)) !important;
+  bottom: max(14px, env(safe-area-inset-bottom, 0px)) !important;
+  padding: 9px 13px !important;
+  border: 1px solid color-mix(in srgb, var(--error) 34%, transparent) !important;
+  border-radius: 999px !important;
+  background: color-mix(in srgb, var(--error-container) 92%, var(--surface)) !important;
+  color: var(--on-error-container) !important;
+  font-weight: 600;
+  font-size: 13px !important;
+  box-shadow: var(--shadow-sm) !important;
+}
+footer {
+  max-width: 1040px;
+  margin-inline: auto;
+  padding: 10px 2px 24px;
+  color: var(--text-muted);
+  line-height: 1.8;
+}
+@media (max-width: 760px) {
+  body {
+    padding: max(12px, env(safe-area-inset-top, 0px)) 12px max(28px, env(safe-area-inset-bottom, 0px));
+  }
+  .app {
+    width: 100%;
+    gap: 12px;
+  }
+  .card {
+    padding: 14px;
+    gap: 12px;
+    border-radius: 16px;
+  }
+  .topbar {
+    padding: 6px 1px 9px;
+  }
+  .sliders-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 420px) {
+  body {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+  .brand {
+    gap: 9px;
+  }
+  .brand-subtitle {
+    max-width: 28ch;
+    line-height: 1.4;
+  }
+  .topbar-actions {
+    gap: 6px;
+  }
+  .card {
+    padding: 12px;
+  }
+  .transport-left,
+  .transport-right {
+    gap: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+</style>
 </head>
 <body>
   <main class="app">
