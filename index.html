@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>拼音唱词实验室 v9 · 广兼容简谱与恭喜恭喜</title>
+  <title>拼音唱词实验室 v10 · 连唱 (Legato) 乐句引擎</title>
   <style>
     :root {
       --bg: #f4f7fc;
@@ -562,7 +562,7 @@
     /* Sliders Grid */
     .sliders-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 12px;
     }
 
@@ -826,7 +826,7 @@
           </svg>
         </div>
         <div>
-          <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v9</span></h1>
+          <h1 class="brand-title">拼音唱词实验室 <span style="font-size:0.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--primary-container);color:var(--on-primary-container);vertical-align:middle;margin-left:4px;">v10</span></h1>
           <p class="brand-subtitle">离线 Web Audio 共振峰歌声合成 · 中文拼音 / English ARPAbet 双语 · 自录人声变调嵌入</p>
         </div>
       </div>
@@ -976,7 +976,14 @@
             <span id="playStopLabel">播放唱词</span>
           </button>
 
-          <button id="accompToggle" type="button" class="btn-outlined btn-toggle" aria-pressed="true">
+          <button id="legatoToggle" type="button" class="btn-outlined btn-toggle" aria-pressed="true" title="开启后同一乐句内不断气、平滑滑音、频谱交叉渐变">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 15c3-6 6-6 9 0s6 6 9 0"></path>
+            </svg>
+            连唱 (Legato)
+          </button>
+
+                    <button id="accompToggle" type="button" class="btn-outlined btn-toggle" aria-pressed="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M9 18V5l12-2v13"></path>
               <circle cx="6" cy="18" r="3"></circle>
@@ -1024,6 +1031,13 @@
             <span class="slider-val" id="vibratoVal">35%</span>
           </div>
           <input id="vibratoSlider" type="range" min="0" max="100" step="5" value="35" aria-label="颤音强度" />
+        </div>
+        <div class="slider-box">
+          <div class="slider-label">
+            <span>连贯度</span>
+            <span class="slider-val" id="legatoVal">75%</span>
+          </div>
+          <input id="legatoSlider" type="range" min="0" max="100" step="5" value="75" aria-label="连唱连贯度" />
         </div>
         <div class="slider-box">
           <div class="slider-label">
@@ -1910,6 +1924,8 @@
         reverb: 0.28,
         transpose: 0,
         accomp: true,
+        legato: true,
+        legatoAmount: 0.75,
         basePitch: 'C4',
         baseSampleBuffer: null,
         customSamples: new Map(), // pinyin_key -> AudioBuffer
@@ -2140,16 +2156,55 @@
         return best;
       }
 
-      // Pure-JS 24 kHz Harmonic-plus-Noise Vocoder renderer -> returns Float32Array PCM + sampleRate
+      const UNVOICED_SET = new Set(['p','t','k','q','c','ch','s','sh','x','f','h','P','T','K','S','SH','CH','F','TH','HH']);
+
+      function getNoteConsSym(u, isEn) {
+        if (isEn && u.arpa && u.arpa.onset.length) return u.arpa.onset[u.arpa.onset.length - 1];
+        if (!isEn && u.parsedPy && u.parsedPy.initial) return u.parsedPy.initial;
+        return null;
+      }
+
+      // Group consecutive notes into musical phrases separated by rests (0) or time gaps
+      function buildPhraseMeta(notes) {
+        const meta = new Array(notes.length);
+        let phraseStart = 0;
+        const phrases = [];
+        for (let i = 0; i < notes.length; i++) {
+          const prev = i > 0 ? notes[i - 1] : null;
+          const gap = prev ? (notes[i].startBeat - (prev.startBeat + prev.durationBeats)) : 99;
+          if (i > 0 && gap > 0.15) {
+            phrases.push([phraseStart, i - 1]);
+            phraseStart = i;
+          }
+        }
+        if (notes.length > 0) phrases.push([phraseStart, notes.length - 1]);
+
+        phrases.forEach(([s, e], pIdx) => {
+          const pLen = Math.max(1, e - s + 1);
+          for (let i = s; i <= e; i++) {
+            meta[i] = {
+              phraseIdx: pIdx,
+              isPhraseStart: i === s,
+              isPhraseEnd: i === e,
+              posNorm: pLen > 1 ? (i - s) / (pLen - 1) : 0.5
+            };
+          }
+        });
+        return meta;
+      }
+
+      // Pure-JS 24 kHz Harmonic-plus-Noise Vocoder renderer with true phrase-level Legato!
       function renderVocoderPCM(units, opts = {}) {
         const vBank = ensureVocoderLoaded();
         const sr = 24000;
         const hop = 240; // 10 ms frame hop
-        const beatSec = 60 / (opts.bpm || state.bpm || 84);
+        const beatSec = 60 / (opts.bpm || state.bpm || 116);
         const transpose = opts.transpose !== undefined ? opts.transpose : state.transpose;
         const vibAmt = opts.vibrato !== undefined ? opts.vibrato : state.vibrato;
         const revAmt = opts.reverb !== undefined ? opts.reverb : state.reverb;
         const withAccomp = opts.accomp !== undefined ? opts.accomp : state.accomp;
+        const legatoOn = opts.legato !== undefined ? opts.legato : state.legato;
+        const leg = legatoOn ? Math.max(0, Math.min(1, opts.legatoAmount !== undefined ? opts.legatoAmount : state.legatoAmount)) : 0;
         const isEn = (opts.lang || state.lang) === 'en';
         const startPadSec = 0.04;
         const tailSec = revAmt > 0.01 ? 0.9 : 0.15;
@@ -2160,19 +2215,16 @@
         const totalSamples = Math.ceil(totalSec * sr);
         const pcm = new Float32Array(totalSamples);
 
-        // Pre-build note list for ±4 context window
         const notes = units.filter((u) => u.type === 'note' && u.midi !== null);
+        const phraseMeta = buildPhraseMeta(notes);
         const H = VOCODER_META.hBands;
-        const NB = VOCODER_META.nBands;
 
-        // Deterministic white noise generator (fast LCG)
         let seed = 133742;
         const randNoise = () => {
           seed = (seed * 1664525 + 1013904223) >>> 0;
           return (seed / 0x7FFFFFFF) - 1.0;
         };
 
-        // Pre-compute biquad coefficients for 6 grouped regions covering the 24 noise bands
         const nCenters = [420, 950, 1750, 2900, 4400, 6800];
         const nState = nCenters.map(() => ({ x1: 0, x2: 0, y1: 0, y2: 0 }));
         const nCoefs = nCenters.map((fc) => {
@@ -2187,15 +2239,21 @@
 
         for (let ni = 0; ni < notes.length; ni++) {
           const u = notes[ni];
+          const pm = phraseMeta[ni];
+          const nextU = !pm.isPhraseEnd && ni + 1 < notes.length ? notes[ni + 1] : null;
           const shiftedMidi = u.midi + transpose;
           const targetF0 = midiToFreq(shiftedMidi);
-          const glideF0 = Math.abs(shiftedMidi - prevMidi) <= 9 ? midiToFreq(prevMidi) : targetF0 * 0.985;
+          const prevShifted = pm.isPhraseStart ? shiftedMidi - 0.35 : prevMidi; // gentle phrase scoop
+          const glideF0 = Math.abs(shiftedMidi - prevShifted) <= 10 ? midiToFreq(prevShifted) : targetF0 * 0.98;
           prevMidi = shiftedMidi;
 
           const startSample = Math.floor((startPadSec + u.startBeat * beatSec) * sr);
           const durSec = Math.max(0.08, u.durationBeats * beatSec);
           const nSamples = Math.min(totalSamples - startSample, Math.ceil(durSec * sr));
           if (nSamples <= 0) continue;
+
+          // Never reset oscillator phase inside a phrase!
+          if (pm.isPhraseStart && !legatoOn) phase = 0;
 
           // Build ±4 context blended harmonic envelope
           const ctxBlend = new Float32Array(H);
@@ -2207,38 +2265,56 @@
             const nTraj = (isEn && nu.arpa) ? nu.arpa.trajectory : nu.parsedPy.trajectory;
             const vk = getVowelKeyFromFormants(nTraj[0]);
             const vEnv = vBank.vowels[vk];
-            const w = CONTEXT_WEIGHTS[d + 4] * (d === 0 ? 1.0 : 0.22);
+            const w = CONTEXT_WEIGHTS[d + 4] * (d === 0 ? 1.0 : 0.24);
             for (let h = 0; h < H; h++) ctxBlend[h] += vEnv[h] * w;
             wSum += w;
           }
           if (wSum > 0) for (let h = 0; h < H; h++) ctxBlend[h] /= wSum;
 
-          // Current syllable trajectory (start & end vowel targets)
           const currTraj = (isEn && u.arpa) ? u.arpa.trajectory : u.parsedPy.trajectory;
-          const vk0 = getVowelKeyFromFormants(currTraj[0]);
-          const vkEnd = getVowelKeyFromFormants(currTraj[currTraj.length - 1]);
-          const env0 = vBank.vowels[vk0];
-          const envEnd = vBank.vowels[vkEnd];
+          const env0 = vBank.vowels[getVowelKeyFromFormants(currTraj[0])];
+          const envEnd = vBank.vowels[getVowelKeyFromFormants(currTraj[currTraj.length - 1])];
+          const nextEnv0 = nextU
+            ? vBank.vowels[getVowelKeyFromFormants(((isEn && nextU.arpa) ? nextU.arpa.trajectory : nextU.parsedPy.trajectory)[0])]
+            : envEnd;
 
-          // Consonant noise cue (onset)
-          const consSym = (isEn && u.arpa && u.arpa.onset.length)
-            ? u.arpa.onset[u.arpa.onset.length - 1]
-            : (!isEn && u.parsedPy.initial ? u.parsedPy.initial : null);
+          const consSym = getNoteConsSym(u, isEn);
+          const nextConsSym = nextU ? getNoteConsSym(nextU, isEn) : null;
+          const currIsUnvoiced = Boolean(consSym && UNVOICED_SET.has(consSym));
+          const nextIsUnvoiced = Boolean(nextConsSym && UNVOICED_SET.has(nextConsSym));
+
           const consKey = mapPhonemeToConsProtoKey(consSym);
           const consProto = consKey ? vBank.consonants[consKey] : null;
-          const consDurSec = consProto ? Math.min(0.085, durSec * 0.26) : 0;
+          const consDurSec = consProto ? Math.min(legatoOn && !currIsUnvoiced ? 0.055 : 0.085, durSec * 0.25) : 0;
 
-          // Group 24 noise bands into 6 fast resonator energies
           const nGrp = new Float32Array(6);
           if (consProto) {
+            const cScale = (legatoOn && !pm.isPhraseStart && !currIsUnvoiced) ? 0.65 : 1.0;
             for (let g = 0; g < 6; g++) {
               let s = 0;
               for (let j = 0; j < 4; j++) s += consProto.noise[g * 4 + j];
-              nGrp[g] = (s / 4) * consProto.noiseLvl;
+              nGrp[g] = (s / 4) * consProto.noiseLvl * cScale;
             }
           }
 
-          // Render in 10 ms frames
+          // Phrase Breath & Dynamics Arc (一口气弧线)
+          const phraseArc = legatoOn
+            ? (0.86 + 0.16 * Math.sin(Math.PI * pm.posNorm))
+            : 1.0;
+
+          // Inter-syllable trough floors (Legato ON keeps voicing alive across boundaries!)
+          const startFloor = !legatoOn || pm.isPhraseStart
+            ? 0.02
+            : (currIsUnvoiced ? (0.26 + 0.16 * leg) : (0.55 + 0.25 * leg));
+          const endFloor = !legatoOn || pm.isPhraseEnd
+            ? 0.02
+            : (nextIsUnvoiced ? (0.28 + 0.16 * leg) : (0.55 + 0.25 * leg));
+
+          const attackSec = pm.isPhraseStart ? 0.065 : Math.min(0.032, durSec * 0.16);
+          const releaseSec = pm.isPhraseEnd ? Math.min(0.11, durSec * 0.30) : Math.min(0.055, durSec * 0.22);
+          const glideDur = legatoOn ? (0.055 + 0.055 * leg) : 0.025;
+          const xfadeStart = 0.72 - 0.12 * leg; // morph final ~25-40% into next syllable's vowel
+
           const frameCount = Math.ceil(nSamples / hop);
           const hAmp = new Float32Array(H);
           for (let f = 0; f < frameCount; f++) {
@@ -2247,40 +2323,56 @@
             const tNorm = s0 / nSamples;
             const tSec = s0 / sr;
 
-            // Smooth S-curve diphthong glide + ±4 context blend at edges
             const edgeCtx = Math.exp(-Math.pow(tNorm / 0.16, 2)) + Math.exp(-Math.pow((1 - tNorm) / 0.16, 2));
-            const diphMix = currTraj.length > 1 ? Math.max(0, Math.min(1, (tNorm - 0.28) / 0.56)) : 0;
+            const diphMix = currTraj.length > 1 ? Math.max(0, Math.min(1, (tNorm - 0.26) / 0.56)) : 0;
+            const xfadeU = (legatoOn && nextU && tNorm > xfadeStart)
+              ? Math.max(0, Math.min(1, (tNorm - xfadeStart) / (1.0 - xfadeStart))) * (0.45 + 0.45 * leg)
+              : 0;
             const pitchBright = 1.0 + Math.max(-0.2, Math.min(0.28, (shiftedMidi - 60) / 36));
+
             for (let h = 0; h < H; h++) {
               const base = env0[h] * (1 - diphMix) + envEnd[h] * diphMix;
-              const blended = base * (1 - 0.35 * Math.min(1, edgeCtx)) + ctxBlend[h] * (0.35 * Math.min(1, edgeCtx));
-              // Lift upper harmonics gently with pitch register
+              const morphed = base * (1 - xfadeU) + nextEnv0[h] * xfadeU;
+              const blended = morphed * (1 - 0.32 * Math.min(1, edgeCtx)) + ctxBlend[h] * (0.32 * Math.min(1, edgeCtx));
               hAmp[h] = blended * (h > 6 ? pitchBright : 1.0);
             }
 
-            // Amplitude + voicing + breathy onset envelopes
-            const attack = Math.min(0.028, durSec * 0.18);
-            const release = Math.min(0.075, durSec * 0.25);
-            const ampEnv = tSec < attack ? tSec / attack : (durSec - tSec < release ? Math.max(0, (durSec - tSec) / release) : 1.0);
-            const consEnv = consProto && tSec < consDurSec ? (1.0 - tSec / consDurSec) : 0.0;
-            const voicing = consProto && tSec < consDurSec * 0.55 ? consProto.voicing : 1.0;
+            // Smooth raised-cosine boundary envelope with Legato trough floor
+            let ampEnv = 1.0;
+            if (tSec < attackSec) {
+              const u0 = tSec / Math.max(0.005, attackSec);
+              ampEnv = startFloor + (1.0 - startFloor) * (0.5 - 0.5 * Math.cos(Math.PI * u0));
+            } else if (durSec - tSec < releaseSec) {
+              const u1 = Math.max(0, (durSec - tSec) / Math.max(0.005, releaseSec));
+              ampEnv = endFloor + (1.0 - endFloor) * (0.5 - 0.5 * Math.cos(Math.PI * u1));
+            }
+            ampEnv *= phraseArc;
 
-            // Portamento pitch + slur/melisma glide + delayed vibrato LFO
-            const glideU = Math.min(1, tSec / 0.055);
-            let baseF0 = glideF0 + (targetF0 - glideF0) * glideU;
+            const consEnv = consProto && tSec < consDurSec ? (1.0 - tSec / consDurSec) : 0.0;
+            const voicing = (consProto && tSec < consDurSec * 0.55)
+              ? (legatoOn && !currIsUnvoiced ? Math.max(0.75, consProto.voicing) : consProto.voicing)
+              : 1.0;
+
+            // Smooth raised-cosine portamento glide + slur/melisma + delayed vibrato (blooms after 35% of held notes >= 1 beat)
+            const gU = Math.min(1, tSec / Math.max(0.015, glideDur));
+            const gSmooth = 0.5 - 0.5 * Math.cos(Math.PI * gU);
+            let baseF0 = glideF0 + (targetF0 - glideF0) * gSmooth;
             if (u.slurToMidi !== null && u.slurToMidi !== undefined) {
               const slurF0 = midiToFreq(u.slurToMidi + transpose);
               const sU = Math.max(0, Math.min(1, (tNorm - 0.42) / 0.18));
-              baseF0 = baseF0 + (slurF0 - baseF0) * sU;
+              const sSmooth = 0.5 - 0.5 * Math.cos(Math.PI * sU);
+              baseF0 = baseF0 + (slurF0 - baseF0) * sSmooth;
             }
-            const vibEnv = vibAmt > 0.01 && tSec > 0.14 ? Math.min(1, (tSec - 0.14) / 0.18) : 0;
+            const vibStartNorm = 0.35;
+            const vibEnv = (vibAmt > 0.01 && u.durationBeats >= 0.95 && tNorm > vibStartNorm)
+              ? Math.min(1, (tNorm - vibStartNorm) / 0.25)
+              : 0;
             const vibCents = vibAmt * 26 * vibEnv * Math.sin(2 * Math.PI * 5.6 * tSec);
             const f0 = baseF0 * Math.pow(2, vibCents / 1200);
             const maxH = Math.min(H, Math.floor((sr * 0.46) / Math.max(60, f0)));
             const dPhase = 2 * Math.PI * f0 / sr;
 
             for (let s = s0; s < s1; s++) {
-              // 40-band additive harmonic synthesis (phase continuous!)
               let harmSum = 0;
               if (voicing > 0.02) {
                 for (let h = 1; h <= maxH; h++) {
@@ -2291,9 +2383,8 @@
               phase += dPhase;
               if (phase > 2 * Math.PI * 1024) phase -= 2 * Math.PI * 1024;
 
-              // 24-band shaped noise (via 6 grouped resonant filters)
               let noiseSum = 0;
-              if (consEnv > 0.01 || tSec < 0.04) {
+              if (consEnv > 0.01) {
                 const x = randNoise();
                 for (let g = 0; g < 6; g++) {
                   const gAmt = nGrp[g] * consEnv;
@@ -2305,13 +2396,12 @@
                 }
               }
 
-              const sample = (harmSum * 0.14 * voicing + noiseSum * 0.45) * ampEnv;
+              const sample = (harmSum * 0.14 * voicing + noiseSum * 0.42) * ampEnv;
               pcm[startSample + s] += Number.isFinite(sample) ? sample : 0;
             }
           }
         }
 
-        // Optional soft piano-like additive chords
         if (withAccomp && !opts.singleNote) {
           const songBank = isEn ? EN_DEMO_SONGS : DEMO_SONGS;
           const song = songBank[state.currentSong];
@@ -2327,15 +2417,12 @@
               const t = s / sr;
               const env = t < 0.025 ? t / 0.025 : Math.exp(-t * 1.15);
               let ch = 0;
-              for (let k = 0; k < 3; k++) {
-                ch += Math.sin(2 * Math.PI * freqs[k] * t) * (k === 0 ? 0.055 : 0.036);
-              }
+              for (let k = 0; k < 3; k++) ch += Math.sin(2 * Math.PI * freqs[k] * t) * (k === 0 ? 0.055 : 0.036);
               pcm[cStart + s] += ch * env;
             }
           }
         }
 
-        // Lightweight pure-JS feedback comb reverb (zero ConvolverNode dependency!)
         if (revAmt > 0.02) {
           const delays = [Math.floor(sr * 0.031), Math.floor(sr * 0.047), Math.floor(sr * 0.067)];
           const fb = 0.42 + revAmt * 0.25;
@@ -2349,7 +2436,6 @@
           for (let i = 0; i < totalSamples; i++) pcm[i] = pcm[i] * (1 - mix * 0.3) + wet[i] * mix;
         }
 
-        // Safe peak normalization to 0.90 (zero NaN/clipping)
         let peak = 0;
         for (let i = 0; i < totalSamples; i++) {
           if (!Number.isFinite(pcm[i])) pcm[i] = 0;
@@ -2573,7 +2659,7 @@
         srcTri.type = 'triangle';
 
         const glideFrom = prevFreq && Math.abs(Math.log2(freq / prevFreq)) < 0.7 ? prevFreq : freq * 0.985;
-        const glideEnd = vowelStart + Math.min(0.055, vowelDur * 0.22);
+        const glideEnd = vowelStart + Math.min(state.legato ? 0.095 : 0.05, vowelDur * (state.legato ? 0.34 : 0.2));
 
         srcSaw.frequency.setValueAtTime(glideFrom, vowelStart);
         srcSaw.frequency.exponentialRampToValueAtTime(freq, glideEnd);
@@ -2718,8 +2804,8 @@
 
         env.gain.setValueAtTime(0.0001, vowelStart);
         env.gain.linearRampToValueAtTime(0.88, vowelStart + attack);
-        env.gain.setValueAtTime(0.76, Math.max(vowelStart + attack, noteEnd - release));
-        env.gain.exponentialRampToValueAtTime(0.0001, noteEnd + 0.02);
+        env.gain.setValueAtTime(state.legato ? 0.80 : 0.76, Math.max(vowelStart + attack, noteEnd - (state.legato ? release * 0.65 : release)));
+        env.gain.exponentialRampToValueAtTime(state.legato ? 0.04 : 0.0001, noteEnd + (state.legato ? 0.045 : 0.02));
 
         voiceSum.connect(env);
         routeToMaster(env);
@@ -2886,8 +2972,8 @@
         const release = Math.min(0.08, vowelDur * 0.28);
         env.gain.setValueAtTime(0.0001, vowelStart);
         env.gain.linearRampToValueAtTime(0.88, vowelStart + attack);
-        env.gain.setValueAtTime(0.76, Math.max(vowelStart + attack, noteEnd - release));
-        env.gain.exponentialRampToValueAtTime(0.0001, noteEnd + 0.02);
+        env.gain.setValueAtTime(state.legato ? 0.80 : 0.76, Math.max(vowelStart + attack, noteEnd - (state.legato ? release * 0.65 : release)));
+        env.gain.exponentialRampToValueAtTime(state.legato ? 0.04 : 0.0001, noteEnd + (state.legato ? 0.045 : 0.02));
 
         voiceSum.connect(env);
         routeToMaster(env);
@@ -3286,7 +3372,7 @@
               getChannelData: () => rendered.pcm
             };
             const wavBuffer = encodeAudioBufferToWav(mockBuf);
-            const filename = `${getExportBaseName()}-hnv.wav`;
+            const filename = `${getExportBaseName()}${state.legato ? '-hnv-legato' : '-hnv'}.wav`;
             triggerDownloadBlob(new Blob([wavBuffer], { type: 'audio/wav' }), filename);
             showToast(`已导出 ${filename} (${(wavBuffer.byteLength / 1024).toFixed(0)} KB)`);
             return;
@@ -3413,7 +3499,7 @@
         const base = getExportBaseName();
         const modeLabel = (state.lang === 'en' ? 'English ARPAbet' : '中文拼音') + ' / ' + state.synthMode;
         const lines = [
-          `拼音唱词实验室 v9 导出词谱`,
+          `拼音唱词实验室 v10 导出词谱`,
           `曲名: ${base}`,
           `模式: ${modeLabel} | BPM: ${state.bpm} | 变调: ${state.transpose >= 0 ? '+' + state.transpose : state.transpose}`,
           '',
@@ -4207,6 +4293,17 @@
       document.getElementById('exportWavBtn').addEventListener('click', exportWav);
       document.getElementById('exportTxtBtn').addEventListener('click', exportLyricsTxt);
 
+      document.getElementById('legatoToggle').addEventListener('click', (e) => {
+        state.legato = !state.legato;
+        e.currentTarget.setAttribute('aria-pressed', state.legato ? 'true' : 'false');
+        showToast(state.legato ? '已开启连唱 (Legato)' : '已关闭连唱（逐字模式）');
+      });
+
+      document.getElementById('legatoSlider').addEventListener('input', (e) => {
+        state.legatoAmount = Number(e.target.value) / 100;
+        document.getElementById('legatoVal').textContent = `${e.target.value}%`;
+      });
+
       document.getElementById('accompToggle').addEventListener('click', (e) => {
         state.accomp = !state.accomp;
         e.currentTarget.setAttribute('aria-pressed', state.accomp ? 'true' : 'false');
@@ -4258,5 +4355,5 @@
       drawVisualizer();
     })();
   </script>
-<div id="unified-footer" style="text-align:center;margin:16px 0;font-size:14px;line-height:2"><a href="https://ye-tu-cang-lu.github.io/shiguang/">🏠 拾光主页</a> · <a href="https://ye-tu-cang-lu.github.io/music-box/">🎵 音乐盒</a> · <a href="https://ye-tu-cang-lu.github.io/image-to-braille/">⠿ 图片转盲文</a> · <a href="https://ye-tu-cang-lu.github.io/python-compiler/">🐍 编译器</a><br>作者 <a href="https://x.com/Nokia_users">@Nokia_users</a> · <a href="https://t.me/YeTuCangLuHub">Telegram 频道</a> · <a href="https://github.com/ye-tu-cang-lu/pinyin-singing-lab/issues">意见反馈</a></div><button id="clearLyricsBtn" style="position:fixed;right:14px;bottom:74px;z-index:9999;padding:10px 14px;border-radius:999px;border:0;background:#ff3b30;color:#fff;font-size:14px">清空歌词</button><script>document.getElementById("clearLyricsBtn").onclick=function(){["lyricsInput","melodyInput"].forEach(function(id){var e=document.getElementById(id);if(e){e.value="";e.dispatchEvent(new Event("input",{bubbles:true}));}});};</script><script id="url-params">(function(){var q=new URLSearchParams(location.search),score=q.get("score"),lyrics=q.get("lyrics");if(!score&&!lyrics)return;setTimeout(function(){var m=document.getElementById("melodyInput"),l=document.getElementById("lyricsInput");if(score&&m){m.value=score;m.dispatchEvent(new Event("input",{bubbles:true}));}if(lyrics&&l){l.value=lyrics;l.dispatchEvent(new Event("input",{bubbles:true}));}var n=document.getElementById("parserNotice");if(n)(n.lastElementChild||n).textContent="已从编译器带入乐谱/歌词，点「播放唱词」开始唱。";},400);})();</script><script data-goatcounter="https://yetucanglu-pinyin.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script></body>
+<div id="unified-footer" style="text-align:center;margin:16px 0;font-size:14px;line-height:2"><a href="https://ye-tu-cang-lu.github.io/shiguang/">🏠 拾光主页</a> · <a href="https://ye-tu-cang-lu.github.io/music-box/">🎵 音乐盒</a> · <a href="https://ye-tu-cang-lu.github.io/image-to-braille/">⠿ 图片转盲文</a> · <a href="https://ye-tu-cang-lu.github.io/python-compiler/">🐍 编译器</a><br>作者 <a href="https://x.com/Nokia_users">@Nokia_users</a> · <a href="https://t.me/YeTuCangLuHub">Telegram 频道</a> · <a href="https://github.com/ye-tu-cang-lu/pinyin-singing-lab/issues">意见反馈</a></div><button id="clearLyricsBtn" style="position:fixed;right:14px;bottom:74px;z-index:9999;padding:10px 14px;border-radius:999px;border:0;background:#ff3b30;color:#fff;font-size:14px">清空歌词</button><script>document.getElementById("clearLyricsBtn").onclick=function(){["lyricsInput","melodyInput"].forEach(function(id){var e=document.getElementById(id);if(e){e.value="";e.dispatchEvent(new Event("input",{bubbles:true}));}});};</script><script id="url-params">(function(){var q=new URLSearchParams(location.search),score=q.get("score"),lyrics=q.get("lyrics");if(!score&&!lyrics)return;setTimeout(function(){var m=document.getElementById("melodyInput"),l=document.getElementById("lyricsInput");if(score&&m){m.value=score;m.dispatchEvent(new Event("input",{bubbles:true}));}if(lyrics&&l){l.value=lyrics;l.dispatchEvent(new Event("input",{bubbles:true}));}var n=document.getElementById("parserNotice");if(n&&(n.lastElementChild||n))(n.lastElementChild||n).textContent="已从编译器带入乐谱/歌词，点「播放唱词」开始唱。";},400);})();</script><script data-goatcounter="https://yetucanglu-pinyin.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script></body>
 </html>
