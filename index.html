@@ -216,6 +216,28 @@
       filter: brightness(0.96);
     }
 
+    /* WAV export: grey when not exportable, colorful when ready */
+    #exportWavBtn {
+      transition: background-color 0.2s ease, color 0.2s ease, filter 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    }
+    #exportWavBtn:not(:disabled) {
+      background: linear-gradient(135deg, var(--primary), var(--secondary));
+      color: var(--on-primary);
+      box-shadow: var(--shadow-md);
+      filter: none;
+      opacity: 1;
+    }
+    #exportWavBtn:not(:disabled):hover {
+      filter: brightness(1.08) saturate(1.15);
+    }
+    #exportWavBtn:disabled {
+      background: var(--surface-variant);
+      color: var(--text-muted);
+      box-shadow: none;
+      filter: grayscale(1);
+      opacity: 0.65;
+    }
+
     .btn-outlined {
       background: transparent;
       border-color: var(--outline);
@@ -1196,7 +1218,7 @@ footer {
             启用伴奏
           </button>
 
-          <button id="exportWavBtn" type="button" class="btn-tonal" title="使用 OfflineAudioContext 离线快速导出 44.1kHz 16-bit WAV 音频">
+          <button id="exportWavBtn" type="button" class="btn-tonal" disabled title="使用 OfflineAudioContext 离线快速导出 44.1kHz 16-bit WAV 音频">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
