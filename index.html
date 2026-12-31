@@ -1178,6 +1178,7 @@ footer {
           <span class="section-title" style="margin-right:4px">示范曲</span>
           <button type="button" class="song-pill" data-song="gongxi" aria-pressed="true">恭喜恭喜</button>
           <button type="button" class="song-pill" data-song="molihua" aria-pressed="false">茉莉花</button>
+          <button type="button" class="song-pill" data-song="twinkle" aria-pressed="false">Twinkle Star</button>
         </div>
         <span class="section-hint" id="songSummary">39 个唱音 · 1=C</span>
       </div>
@@ -1270,7 +1271,7 @@ footer {
             <span>速度 BPM</span>
             <span class="slider-val" id="bpmVal">92</span>
           </div>
-          <input id="bpmSlider" type="range" min="50" max="300" step="2" value="92" aria-label="速度 BPM" />
+          <button id="bpmDecBtn" type="button" class="btn-outlined" aria-label="BPM 减">−</button><input id="bpmSlider" type="range" min="40" max="400" step="2" value="92" aria-label="速度 BPM" /><button id="bpmIncBtn" type="button" class="btn-outlined" aria-label="BPM 加">+</button>
         </div>
         <div class="slider-box">
           <div class="slider-label">
@@ -2228,7 +2229,7 @@ footer {
           const timeM=tok.match(/^([2-9]|1[0-2])\/([248])$/)||tok.match(/^time[:=](\d+)\/(\d+)$/i);
           if(timeM){meta.timeSig=timeM[1]+'/'+timeM[2];meta.beatsPerBar=parseInt(timeM[1],10)*(4/parseInt(timeM[2],10));meta.elements.push(meta.timeSig);continue;}
           const tempoM=tok.match(/^(?:bpm|tempo|♩)[:=](\d{2,3})$/i);
-          if(tempoM){meta.tempo=Math.max(20,Math.min(300,parseInt(tempoM[1],10)));meta.elements.push('BPM='+meta.tempo);continue;}
+          if(tempoM){meta.tempo=Math.max(40,Math.min(400,parseInt(tempoM[1],10)));meta.elements.push('BPM='+meta.tempo);continue;}
           if(low==='treble'||low==='bass'){meta.clef=low;clefOctave=low==='bass'?-12:0;meta.elements.push(low);continue;}
           if(low==='swing'){meta.swing=true;meta.elements.push('swing');continue;}
           if(low==='rit.'||low==='rit'||low==='rall.'){tempoMode='rit';tempoStep=0;meta.elements.push('rit.');continue;}
@@ -5208,7 +5209,7 @@ footer {
           if (state.status === 'playing' || state.status === 'paused') stopPlayback();
           document.getElementById('melodyInput').value = melody;
           document.getElementById('lyricsInput').value = Array.isArray(score.lyrics) ? score.lyrics.join(' ') : '';
-          state.bpm = Math.max(50, Math.min(300, Math.round(score.bpm || state.bpm)));
+          state.bpm = Math.max(40, Math.min(400, Math.round(score.bpm || state.bpm)));
           document.getElementById('bpmSlider').value = String(state.bpm);
           document.getElementById('bpmVal').textContent = String(state.bpm);
           rebuildAlignment();
@@ -5646,5 +5647,33 @@ apply(theme,false);
 @media(max-width:480px){#shiguang-footer,.shiguang-footer,main>footer{gap:10px!important}}
 </style>
 <script data-goatcounter="https://yetucanglu-pinyin.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+
+<style id="v15-four-zone-css">
+main.app{display:flex;flex-direction:column}
+main.app>header.topbar{order:1}
+main.app>section[aria-label="自定义唱词与简谱编辑"]{order:2}
+main.app>section[aria-label="播放控制与曲库"]{order:3}
+main.app>section[aria-label="唱词与简谱对齐预览"]{order:4}
+main.app>section[aria-label="歌声合成引擎"]{order:5}
+#voiceTweakDetails{margin-top:12px;border:1px solid var(--line,rgba(0,0,0,.1));border-radius:14px;padding:10px 14px}
+#voiceTweakDetails summary{cursor:pointer;font-weight:650}
+#bpmDecBtn,#bpmIncBtn{min-width:36px;padding:4px 10px}
+</style>
+<script id="v15-four-zone">
+(function(){
+  var bpm=document.getElementById('bpmSlider');
+  function step(d){ if(!bpm) return; bpm.value=Math.max(40,Math.min(400,(+bpm.value||92)+d)); bpm.dispatchEvent(new Event('input',{bubbles:true})); bpm.dispatchEvent(new Event('change',{bubbles:true})); }
+  var dec=document.getElementById('bpmDecBtn'), inc=document.getElementById('bpmIncBtn');
+  if(dec) dec.addEventListener('click',function(){step(-2);});
+  if(inc) inc.addEventListener('click',function(){step(2);});
+  var boxes=['vibratoSlider','legatoSlider','reverbSlider','transposeSlider'].map(function(id){var e=document.getElementById(id);return e?e.closest('.slider-box'):null;}).filter(Boolean);
+  if(boxes.length && !document.getElementById('voiceTweakDetails')){
+    var det=document.createElement('details'); det.id='voiceTweakDetails';
+    var sum=document.createElement('summary'); sum.textContent='声音微调'; det.appendChild(sum);
+    boxes[0].parentNode.insertBefore(det,boxes[0]);
+    boxes.forEach(function(b){det.appendChild(b);});
+  }
+})();
+</script>
 </body>
 </html>
