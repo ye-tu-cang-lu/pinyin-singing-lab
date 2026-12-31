@@ -4393,7 +4393,156 @@ footer {
         return { items, hasHanzi, hasEnglish };
       }
 
-      function detectAndParseTwoLineScore(rawText) {
+      function tokenizeShorthandJianpu(rawStr, opts = {}) {
+        const forceBracketOctave = Boolean(opts.forceBracketOctave);
+        const cleaned = stripSheetNoiseFromLine(
+          normalizeFullWidth(String(rawStr || ''))
+            .replace(/（/g, '(').replace(/）/g, ')')
+            .replace(/［/g, '[').replace(/］/g, ']')
+            .replace(/【/g, '[').replace(/】/g, ']')
+            .replace(/＿/g, '_')
+        );
+        const rawChunks = cleaned.split(/\s+/).filter(Boolean);
+        const out = [];
+        for (const chunk of rawChunks) {
+          let i = 0;
+          while (i < chunk.length) {
+            const ch = chunk[i];
+            // Standalone low-octave (digit) -> digit,
+            if (ch === '(') {
+              const m = chunk.slice(i).match(/^\(([#b]?[0-7i][',.]*)\)(_|·)?/i);
+              if (m) {
+                const suffix = m[2] || '';
+                const inner = m[1];
+                out.push(inner === '0' ? `0${suffix}` : `${inner},${suffix}`);
+                i += m[0].length;
+                continue;
+              }
+              i += 1;
+              continue;
+            }
+            // High-octave [digit] -> digit'
+            if (ch === '[') {
+              const m = chunk.slice(i).match(/^\[([#b]?[0-7i][',.]*)\](_|·)?/i);
+              if (m) {
+                const suffix = m[2] || '';
+                const inner = m[1];
+                out.push(inner === '0' ? `0${suffix}` : `${inner}'${suffix}`);
+                i += m[0].length;
+                continue;
+              }
+              i += 1;
+              continue;
+            }
+            // Dash hold
+            if (ch === '-') {
+              out.push('-');
+              i += 1;
+              continue;
+            }
+            // Note with optional accidental/octave/slur/dot/half-beat
+            if (forceBracketOctave) {
+              const m = chunk.slice(i).match(/^([#b]?[0-7i][',.]*)(_|·)?/i);
+              if (m) {
+                out.push(m[1] + (m[2] || ''));
+                i += m[0].length;
+                continue;
+              }
+            } else {
+              const m = chunk.slice(i).match(/^([#b]?[0-7i][',.]*(?:\([#b]?[1-7i][',.]*\))?)(_|·)?/i);
+              if (m) {
+                out.push(m[1] + (m[2] || ''));
+                i += m[0].length;
+                continue;
+              }
+            }
+            i += 1;
+          }
+        }
+        return out;
+      }
+
+            function parseShorthandColonLines(rawLines, keySig) {
+        const allLyrics = [];
+        const allHanzi = [];
+        const allMelody = [];
+        const unmapped = [];
+        let hasHanzi = false;
+        let hasEnglish = false;
+        let pairedLines = 0;
+
+        for (const line of rawLines) {
+          const colonMatch = line.match(/^([^:：]+)[:：](.+)$/);
+          if (!colonMatch) continue;
+          const lyRaw = colonMatch[1].trim();
+          const jpRaw = colonMatch[2].trim();
+          // Skip metadata lines like "Key: G", "BPM: 120", "前奏: ..."
+          if (/^(key|bpm|tempo|調|调|前奏|间奏|間奏|尾奏|曲名|歌名|作词|作曲)$/i.test(lyRaw)) continue;
+          const hasLyText = /[一-鿿]/.test(lyRaw) || /[a-zA-Z]{2,}/.test(lyRaw);
+          const jpDigitCount = (jpRaw.match(/[0-7]/g) || []).length;
+          if (!hasLyText || jpDigitCount < 2) continue;
+
+          pairedLines += 1;
+          const jpTokens = tokenizeShorthandJianpu(jpRaw, { forceBracketOctave: true });
+          const lyParsed = tokenizeMixedLyricLine(lyRaw);
+          if (lyParsed.hasHanzi) hasHanzi = true;
+          if (lyParsed.hasEnglish) hasEnglish = true;
+          const lyItems = lyParsed.items;
+
+          let lastPitch = null;
+          const total = Math.max(jpTokens.length, lyItems.length);
+          for (let i = 0; i < total; i++) {
+            const rawJp = i < jpTokens.length ? jpTokens[i] : '-';
+            const hasLyric = i < lyItems.length;
+            let finalJp = rawJp;
+
+            if (rawJp === '-') {
+              finalJp = (hasLyric && lastPitch) ? lastPitch : '-';
+            } else if (/^[#b]?[1-7i][',.·_]*$/i.test(rawJp)) {
+              lastPitch = rawJp.replace(/[·_]/g, '');
+            } else if (/^0[_·]?$/.test(rawJp)) {
+              lastPitch = null;
+            }
+            allMelody.push(finalJp);
+
+            if (!hasLyric) {
+              allLyrics.push(/^0/.test(finalJp) ? '0' : '-');
+              allHanzi.push(/^0/.test(finalJp) ? '0' : '-');
+            } else {
+              const item = lyItems[i];
+              if (/[一-鿿]/.test(item)) {
+                const py = lookupHanziPinyinArray([item])[0];
+                if (py) {
+                  allLyrics.push(py);
+                } else {
+                  unmapped.push(item);
+                  allLyrics.push('a');
+                }
+                allHanzi.push(item);
+              } else {
+                allLyrics.push(item);
+                allHanzi.push('');
+              }
+            }
+          }
+        }
+
+        if (pairedLines === 0 || allMelody.length === 0) return null;
+        return {
+          pairedLines,
+          keySig,
+          lang: (!hasHanzi && hasEnglish) ? 'en' : 'zh',
+          lyrics: allLyrics.join(' '),
+          hanziTokens: allHanzi,
+          melody: allMelody.join(' '),
+          sungCount: allLyrics.filter((t) => t !== '-' && t !== '0').length,
+          totalBeats: allMelody.length,
+          unmapped: [...new Set(unmapped)],
+          isShorthandColon: true
+        };
+      }
+
+            function detectAndParseTwoLineScore(rawText) {
         const keySig = detectKeySignature(rawText);
         const rawLines = normalizeFullWidth(rawText)
           .split(/\r?\n/)
@@ -4404,6 +4553,9 @@ footer {
             const stripped = stripSheetNoiseFromLine(l);
             return stripped.length > 0;
           });
+
+        const shorthandParsed = parseShorthandColonLines(rawLines, keySig);
+        if (shorthandParsed) return shorthandParsed;
 
         if (rawLines.length < 2) return null;
 
@@ -5493,6 +5645,6 @@ apply(theme,false);
 #shiguang-footer>#shareStatus:empty,.shiguang-footer>#shareStatus:empty{display:none!important}
 @media(max-width:480px){#shiguang-footer,.shiguang-footer,main>footer{gap:10px!important}}
 </style>
-<script data-goatcounter="https://yetucanglu-pinyin.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
+<script data-goatcounter="https://yetucanglu-pinyin.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </body>
 </html>
